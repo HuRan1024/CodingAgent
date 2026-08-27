@@ -5,7 +5,7 @@
 - 项目：CodingAgent
 - 用途：定义第一版正式方案的系统边界、组件职责、状态机、数据流和安全模型
 - 适用范围：Python CLI、DeepSeek 默认适配器、单 Agent 规划执行闭环
-- 当前状态：已确认，待实现
+- 当前状态：已确认，部分实现
 - 最后核对日期：2026-08-27
 - 权威内容：组件接口边界、运行阶段和核心策略
 
@@ -66,7 +66,7 @@ Controller 是唯一主编排器。它接收 `SessionState`，构造模型请求
 
 ### 3.3 ModelProvider
 
-Provider 隔离模型厂商协议。核心接口接收内部 `Message` 列表和工具 Schema，返回内部 `ModelResponse`。第一版实现 `DeepSeekProvider`，默认 Base URL 为 DeepSeek 官方接口，模型名通过配置覆盖。
+Provider 隔离模型厂商协议。核心接口接收内部 `Message` 列表和工具 Schema，返回内部 `ModelResponse`。当前已实现厂商无关协议与确定性 `FakeModelProvider`；第一版仍需实现 `DeepSeekProvider`，默认 Base URL 使用 DeepSeek 官方接口，模型名通过配置覆盖。
 
 模型返回的工具参数始终视为不可信输入。Provider 负责解析传输格式，ToolRuntime 负责语义校验和权限判断。
 
@@ -84,7 +84,7 @@ ConversationManager 保存完整消息历史，并为每次请求构造受预算
 
 ### 3.6 ToolRuntime
 
-ToolRegistry 保存工具实现并生成 API 所需 JSON Schema。ToolPolicy 在执行前统一完成参数、路径和风险校验。工具结果统一转换成 `ToolResult`，异常不直接穿透 Agent 循环。
+ToolRegistry 保存工具实现并按注册顺序生成 API 所需 JSON Schema。ToolRuntime 校验项目使用的 JSON Schema 子集、分发调用，并把预期错误和隐藏堆栈的内部错误统一转换成 `ToolResult`。WorkspacePolicy 与 CommandPolicy 分别处理路径和危险命令边界。
 
 第一版工具：
 
@@ -98,6 +98,8 @@ ToolRegistry 保存工具实现并生成 API 所需 JSON Schema。ToolPolicy 在
 - `finish_task`
 
 多工具调用按响应顺序执行，以避免读写依赖和并发冲突。
+
+当前已实现前六个本地工具。默认限制为：Bash 30 秒，stdout 与 stderr 各 20,000 字符，单文件读取 100,000 字符，目录列表 500 项，搜索结果 200 条，单个搜索文件 1 MB。控制工具留到规划与终止阶段实现。
 
 ### 3.7 TerminationPolicy
 
@@ -185,7 +187,7 @@ INITIALIZING
 7. TerminationPolicy 检查成功、失败或继续条件。
 8. 若继续，进入下一轮；若结束，生成结构化任务摘要并返回 CLI。
 
-普通文本且没有工具调用时，不立即视为成功。Controller 可提示模型继续使用工具或通过 `finish_task` 正式结束；连续不符合协议时安全终止。
+当前最小 Controller 收到普通文本且没有工具调用时，以 `assistant_response` 停止并明确保持非成功状态。后续接入 `finish_task` 和 TerminationPolicy 后，只有计划与验证证据满足要求才允许正式成功。
 
 ## 7. 上下文策略
 
@@ -207,7 +209,7 @@ INITIALIZING
 
 文件路径先相对于工作区解析，再规范化并检查最终真实路径仍位于根目录内。必须考虑绝对路径、`..` 和符号链接逃逸。
 
-BashTool 固定工作目录、限制时长和输出，并识别明显危险命令。由于子进程仍以当前用户权限运行，命令理论上可能访问工作区外资源；因此该设计只能称为安全护栏。需要强隔离时，应由用户在容器或受限账户中运行整个 Agent。
+BashTool 通过 `bash -lc` 固定工作目录、独立进程组、限制时长和输出，并识别明显危险命令。当前没有审批界面，递归删除、提权与系统控制、磁盘设备操作、破坏性 Git 命令和依赖变更一律返回 `approval_required`，且不启动子进程。由于未识别命令仍以当前用户权限运行，理论上可能访问工作区外资源；因此该设计只能称为安全护栏。需要强隔离时，应由用户在容器或受限账户中运行整个 Agent。
 
 ## 10. 增量扩展点
 

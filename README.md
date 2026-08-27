@@ -4,7 +4,11 @@ CodingAgent 是一个面向软件工程推免考核项目的 Linux-first Python 
 
 ## 当前状态
 
-项目已完成第一部分工程骨架与内部类型，实现了 Python 3.11 `src/` 包布局、严格领域类型、嵌套序列化和对应单元测试，并已在 WSL 的 Python 3.11 环境中通过针对性 pytest 与 Ruff 检查。Agent 主循环、CLI、Provider 和本地工具尚未实现，因此当前仍不能作为编程智能体运行。
+项目已完成工程骨架、内部类型、确定性 FakeModel、统一工具运行时、五个文件工具、Bash 工具及工作区级安全护栏。最小 AgentController 已能顺序执行模型工具调用，并把完整结构化结果送入下一轮 FakeModel 请求；相关测试已在 WSL/Python 3.11 中通过。
+
+当前产物是可导入、可测试的 Python 核心库，还没有用户交互 CLI。DeepSeekProvider、计划管理、`finish_task` 和正式成功终止尚未实现；普通 assistant 文本只会以非成功的 `assistant_response` 停止当前最小循环。
+
+本阶段默认注册的本地工具为：`list_directory`、`read_file`、`search_text`、`write_file`、`replace_text` 和 `run_command`。文件工具只接受工作区内的 POSIX 相对路径；危险命令因尚无审批界面会返回 `approval_required`，不会启动子进程。
 
 ## 目标能力
 

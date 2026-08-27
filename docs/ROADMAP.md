@@ -175,7 +175,7 @@ Expected: 测试通过且 Ruff 无错误。
 
 ```bash
 git add pyproject.toml .env.example src tests/unit/test_types.py docs/PROJECT_STATE.md
-git commit -m "chore: initialize agent domain model"
+git commit -m "初始化 Python 工程骨架与内部类型"
 ```
 
 提交后另行请求 push 授权。
@@ -189,12 +189,13 @@ git commit -m "chore: initialize agent domain model"
 - Create: `src/coding_agent/models/fake.py`
 - Create: `src/coding_agent/tools/registry.py`
 - Create: `src/coding_agent/agent/controller.py`
+- Create: `tests/unit/test_fake_provider.py`
 - Create: `tests/unit/test_tool_registry.py`
 - Create: `tests/integration/test_agent_loop.py`
 
 **Interfaces:**
 - Consumes: Task 1 的 `Message`、`ModelResponse`、`ToolCall`、`ToolResult` 和 `SessionState`。
-- Produces: `ModelProvider.complete(messages, tools) -> ModelResponse`、`ToolRegistry.register(tool)`、`ToolRegistry.execute(call, context) -> ToolResult`、`AgentController.run_task(task) -> TaskReport`。
+- Produces: `ModelProvider.complete(messages, tools) -> ModelResponse`、`ToolRegistry.register(tool)`、`ToolRuntime.execute(call) -> ToolResult`、`AgentController.run_task(task) -> TaskReport`。
 
 - [ ] **Step 1: 写 FakeModel 请求记录测试**
 
@@ -210,7 +211,8 @@ def test_fake_provider_returns_responses_in_order():
 
 ```python
 def test_registry_rejects_unknown_tool():
-    result = ToolRegistry().execute(ToolCall("1", "missing", {}), context)
+    runtime = ToolRuntime(ToolRegistry(), context)
+    result = runtime.execute(ToolCall("1", "missing", {}))
     assert result.success is False
     assert result.error.type == "unknown_tool"
 ```
@@ -219,15 +221,20 @@ def test_registry_rejects_unknown_tool():
 
 ```python
 def test_agent_returns_tool_result_to_model():
-    provider = FakeModelProvider([tool_call_response, finish_response])
-    report = AgentController(provider, registry, limits).run_task("inspect project")
-    assert report.termination_reason == "success"
+    provider = FakeModelProvider([tool_call_response, text_response])
+    report = AgentController(
+        provider=provider,
+        runtime=runtime,
+        state=state,
+    ).run_task("inspect project")
+    assert report.stop_reason == "assistant_response"
+    assert report.succeeded is False
     assert provider.requests[1].messages[-1].role == "tool"
 ```
 
 - [ ] **Step 4: 运行测试并确认预期失败**
 
-Run: `pytest tests/unit/test_tool_registry.py tests/integration/test_agent_loop.py -q`
+Run: `pytest tests/unit/test_fake_provider.py tests/unit/test_tool_registry.py tests/integration/test_agent_loop.py -q`
 
 Expected: FAIL，缺少 Provider、Registry 或 Controller 实现。
 
@@ -244,24 +251,31 @@ class ModelProvider(Protocol):
 class AgentController:
     def run_task(self, task: str) -> TaskReport:
         self.state.messages.append(Message(role="user", content=task))
-        while True:
+        for iteration in range(1, self.max_iterations + 1):
             response = self.provider.complete(self.state.messages, self.registry.schemas())
             self.state.messages.append(response.message)
             if response.message.tool_calls:
                 self._execute_calls(response.message.tool_calls)
                 continue
-            return self._finish_from_text(response)
+            return TaskReport(
+                stop_reason="assistant_response",
+                iterations=iteration,
+                final_text=response.message.content,
+            )
+        return TaskReport(stop_reason="max_iterations", iterations=self.max_iterations)
 ```
+
+普通 assistant 文本只停止当前最小循环，不表示任务成功；正式成功必须等待 Task 5 的 `finish_task` 与验证证据校验。
 
 - [ ] **Step 6: 运行轻量测试和 Ruff 检查**
 
-Run: `pytest tests/unit/test_tool_registry.py tests/integration/test_agent_loop.py -q`
+Run: `pytest tests/unit/test_fake_provider.py tests/unit/test_tool_registry.py tests/integration/test_agent_loop.py -q`
 
 Run: `ruff check src/coding_agent/models src/coding_agent/tools/registry.py src/coding_agent/agent/controller.py tests/unit/test_tool_registry.py tests/integration/test_agent_loop.py`
 
 - [ ] **Step 7: 更新状态并请求 commit 授权**
 
-建议提交信息：`feat: add deterministic agent control loop`。提交和后续 push 必须分别获得用户确认。
+建议提交信息：`实现确定性 FakeModel 与最小工具调用闭环`。提交和后续 push 必须分别获得用户确认。
 
 ---
 
@@ -355,7 +369,7 @@ Run: `pytest tests/unit/test_tool_policy.py tests/unit/test_file_tools.py tests/
 
 - [ ] **Step 9: 更新状态并请求 commit 授权**
 
-建议提交信息：`feat: add guarded file and bash tools`。提交与 push 分别审批。
+建议提交信息：`实现受保护的文件与 Bash 工具运行时`。提交与 push 分别审批。
 
 ---
 
@@ -428,7 +442,7 @@ pytest tests/contract/test_deepseek_api.py -q -m contract
 
 - [ ] **Step 8: 更新状态并请求 commit 授权**
 
-建议提交信息：`feat: add DeepSeek model provider`。提交与 push 分别审批。
+建议提交信息：`接入 DeepSeek 模型提供商`。提交与 push 分别审批。
 
 ---
 
@@ -503,7 +517,7 @@ Run: `pytest tests/unit/test_plan_manager.py tests/unit/test_termination.py test
 
 - [ ] **Step 9: 更新状态并请求 commit 授权**
 
-建议提交信息：`feat: enforce plan execute verify lifecycle`。提交与 push 分别审批。
+建议提交信息：`实现规划执行验证状态机`。提交与 push 分别审批。
 
 ---
 
@@ -582,7 +596,7 @@ Run: `pytest tests/unit/test_context_manager.py tests/unit/test_events.py tests/
 
 - [ ] **Step 9: 更新状态并请求 commit 授权**
 
-建议提交信息：`feat: add bounded context and interactive session`。提交与 push 分别审批。
+建议提交信息：`实现受限上下文与交互会话`。提交与 push 分别审批。
 
 ---
 
@@ -635,7 +649,7 @@ pytest tests/integration -q
 
 - [ ] **Step 7: 更新状态并请求 commit 授权**
 
-建议提交信息：`test: add recovery and demo scenarios`。提交与 push 分别审批。
+建议提交信息：`补充错误恢复与演示场景测试`。提交与 push 分别审批。
 
 ---
 

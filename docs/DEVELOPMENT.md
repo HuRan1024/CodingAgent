@@ -103,13 +103,15 @@ docs/final-delivery
 提交应小而有意义，示例：
 
 ```text
-chore: initialize Python project and quality tools
-feat: add validated tool dispatch
-test: cover workspace path escape attempts
-feat: implement DeepSeek provider
-fix: terminate timed-out command process groups
-docs: record context trimming decision
+初始化 Python 工程与质量工具
+实现经过校验的工具分发
+补充工作区路径逃逸测试
+接入 DeepSeek 模型提供商
+修复超时命令进程组清理
+记录上下文裁剪决策
 ```
+
+提交标题和正文使用中文；每次提交的具体内容仍需在执行前单独交由用户确认。
 
 强制审批：
 
