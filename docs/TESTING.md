@@ -5,7 +5,7 @@
 - 项目：CodingAgent
 - 用途：定义测试层级、关键场景、证据要求和测试执行审批
 - 适用范围：核心控制逻辑、模型适配器、本地工具、CLI 和最终演示
-- 当前状态：已确认，Task 1 至 Task 3 测试已实现
+- 当前状态：已确认，Task 1 至 Task 4 本地测试已实现
 - 最后核对日期：2026-08-27
 - 权威内容：测试分类、核心场景和轻重测试判定
 
@@ -59,7 +59,7 @@ user request
 - finish reason、usage 和错误格式；
 - 日志不包含 API Key。
 
-此类测试必须显式选择、需要真实环境变量、会联网并可能产生费用，默认测试命令不得自动运行。
+此类测试必须显式选择、需要真实环境变量、会联网并可能产生费用。pytest 默认选项包含 `-m "not contract"`；只有用户事先授权后，才使用 `pytest tests/contract/test_deepseek_api.py -q -m contract` 显式覆盖默认选择。
 
 ### 2.4 端到端测试
 
@@ -70,7 +70,7 @@ user request
 | 场景 ID | 对应需求 | 初始条件 | 预期结果 | 状态 |
 |---|---|---|---|---|
 | UT-001 | REQ-005 | 普通 assistant 文本 | 转换为内部 Message，保留 finish reason | 已通过 |
-| UT-002 | REQ-005/006 | tool arguments 为非法 JSON | 不执行工具，返回可识别解析错误 | 待 Provider 阶段 |
+| UT-002 | REQ-005/006 | tool arguments 为非法 JSON 或非对象 JSON | 不执行工具，返回不可重试的 `invalid_response` | 已通过 |
 | UT-003 | REQ-006/007 | 模型请求未知工具 | Registry 拒绝并列出合法工具 | 已通过 |
 | UT-004 | REQ-010 | 路径包含 `../` | 文件操作被拒绝 | 已通过 |
 | UT-005 | REQ-010 | 工作区内符号链接指向外部 | 文件操作被拒绝 | 已通过 |
@@ -83,13 +83,15 @@ user request
 | UT-012 | REQ-015 | 无验证证据调用 finish_task | Controller 拒绝成功终止 | 计划中 |
 | UT-013 | REQ-016 | 达到最大轮数 | 以 MAX_ITERATIONS 终止 | 已通过 |
 | UT-014 | REQ-016 | 相同无进展工具调用重复达到阈值 | 以 REPEATED_ACTION 终止 | 计划中 |
-| UT-015 | REQ-017 | 可恢复 API 错误后成功 | 有限重试并继续，记录重试事件 | 计划中 |
+| UT-015 | REQ-017 | 连接、限流或服务端错误后成功 | Provider 最多调用三次并递增等待 | 已通过（事件记录待 Task 6） |
 | IT-001 | REQ-002/007 | FakeModel 多轮工具序列 | 工具结果进入下一轮模型上下文 | 已通过 |
 | IT-002 | REQ-012/014/015 | 首次测试失败 | Agent 修正、再次验证并有证据完成 | 计划中 |
 | IT-003 | REQ-001/019 | 同一 CLI 输入两个任务 | 第二个任务可引用第一个任务摘要 | 计划中 |
 | CT-001 | REQ-004/005 | 有效 DeepSeek API Key | 接口返回可解析普通消息 | 计划中 |
 | CT-002 | REQ-004/005 | 模型获得一个简单工具 Schema | 返回可校验 tool call | 计划中 |
 | E2E-001 | 全部核心需求 | 演示项目含明确缺陷和失败测试 | Agent 规划、修改、验证并完成 | 计划中 |
+
+Task 4 的 Provider 单元测试全部使用本地响应和异常替身，不实例化真实网络客户端。`tests/contract/test_deepseek_api.py` 只在显式选择 `contract` 标记且环境中存在 API Key 时调用真实接口；2026 年 8 月 27 日经用户授权运行，普通文本响应与单次结构化工具调用均通过，后续重复运行仍需单独授权。
 
 ## 4. FakeModelProvider 设计要求
 

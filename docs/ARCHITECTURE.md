@@ -66,9 +66,11 @@ Controller 是唯一主编排器。它接收 `SessionState`，构造模型请求
 
 ### 3.3 ModelProvider
 
-Provider 隔离模型厂商协议。核心接口接收内部 `Message` 列表和工具 Schema，返回内部 `ModelResponse`。当前已实现厂商无关协议与确定性 `FakeModelProvider`；第一版仍需实现 `DeepSeekProvider`，默认 Base URL 使用 DeepSeek 官方接口，模型名通过配置覆盖。
+Provider 隔离模型厂商协议。核心接口接收内部 `Message` 列表和工具 Schema，返回内部 `ModelResponse`。当前已实现厂商无关协议、确定性 `FakeModelProvider` 和同步 `DeepSeekProvider`。DeepSeek 适配器通过 OpenAI Python 客户端调用 Chat Completions，默认 Base URL 为 `https://api.deepseek.com`，默认模型为 `deepseek-v4-flash`，两者均可由环境变量覆盖；SDK 响应在 Provider 边界立即转换为内部类型，不进入 Controller 或 `SessionState`。
 
-模型返回的工具参数始终视为不可信输入。Provider 负责解析传输格式，ToolRuntime 负责语义校验和权限判断。
+模型返回的工具参数始终视为不可信输入。Provider 只接受 JSON 对象形式的 tool arguments，并把非法 JSON、非对象参数或畸形响应转换为不可重试的 `invalid_response`；ToolRuntime 继续负责字段、类型、工具存在性和权限等语义校验。
+
+当前 Provider 在每次请求中显式设置 `thinking.type=disabled`。DeepSeek 当前思考模式的工具调用要求把每轮 `reasoning_content` 完整回传，而内部 `Message` 尚未保存该字段；在扩展内部类型和上下文策略前不得仅开启参数而丢失协议状态。
 
 ### 3.4 ConversationManager
 
@@ -197,9 +199,9 @@ INITIALIZING
 
 ## 8. 错误和恢复
 
-- 配置错误：启动阶段失败，不进入 Agent 循环。
-- 可恢复 API 错误：有限重试，最多三次，并使用递增等待。
-- 非法模型输出：不执行工具，结构化反馈并允许重新生成。
+- 配置错误：`AgentConfig.from_env()` 在启动阶段拒绝缺失 API Key、非正数轮数或非法超时，不进入 Agent 循环；配置对象的调试表示不包含 Key。
+- 可恢复 API 错误：连接、超时、限流和服务端错误在 Provider 内最多调用三次，等待间隔依次为 0.5 秒、1 秒；认证及其他客户端错误不盲目重试。
+- 非法模型输出：Provider 返回不可重试的 `invalid_response`，不执行工具；Controller 层的结构化反馈与重新生成留到后续错误恢复阶段实现。
 - 权限或路径错误：拒绝执行，不允许模型绕过策略。
 - 命令非零退出：作为有效观察结果返回，不等同于运行时崩溃。
 - 命令超时：终止进程组并记录部分输出。

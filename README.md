@@ -4,9 +4,9 @@ CodingAgent 是一个面向软件工程推免考核项目的 Linux-first Python 
 
 ## 当前状态
 
-项目已完成工程骨架、内部类型、确定性 FakeModel、统一工具运行时、五个文件工具、Bash 工具及工作区级安全护栏。最小 AgentController 已能顺序执行模型工具调用，并把完整结构化结果送入下一轮 FakeModel 请求；相关测试已在 WSL/Python 3.11 中通过。
+项目已完成工程骨架、内部类型、确定性 FakeModel、统一工具运行时、五个文件工具、Bash 工具、工作区级安全护栏、环境配置和 DeepSeekProvider。Provider 已能在非思考模式下转换内部消息与工具 Schema，解析普通文本、多个工具调用、finish reason 和 usage，并对网络、限流及服务端错误实施最多三次调用的有限重试；相关本地测试已在 WSL/Python 3.11 中通过。
 
-当前产物是可导入、可测试的 Python 核心库，还没有用户交互 CLI。DeepSeekProvider、计划管理、`finish_task` 和正式成功终止尚未实现；普通 assistant 文本只会以非成功的 `assistant_response` 停止当前最小循环。
+当前产物是可导入、可测试的 Python 核心库，还没有用户交互 CLI。DeepSeek 普通文本响应与单次工具调用已通过真实 API 契约测试；计划管理、`finish_task` 和正式成功终止尚未实现，普通 assistant 文本只会以非成功的 `assistant_response` 停止当前最小循环。
 
 本阶段默认注册的本地工具为：`list_directory`、`read_file`、`search_text`、`write_file`、`replace_text` 和 `run_command`。文件工具只接受工作区内的 POSIX 相对路径；危险命令因尚无审批界面会返回 `approval_required`，不会启动子进程。
 
@@ -27,16 +27,33 @@ CodingAgent 是一个面向软件工程推免考核项目的 Linux-first Python 
 
 本项目的路径限制、危险命令识别、超时和审批机制属于工作区级安全护栏，不是完整的系统级安全沙箱。
 
-## 计划中的运行方式
+## 配置与计划中的运行方式
 
-最终 CLI 预计采用以下形式，具体命令以实现后的文档为准：
+运行依赖为 OpenAI Python 客户端，开发依赖为 pytest、pytest-cov 和 Ruff。当前在 WSL/Python 3.11 中验证过的 uv 环境与可编辑安装命令为：
+
+```bash
+uv venv --python 3.11 .venv
+uv pip install --python .venv/bin/python --editable=.[dev]
+```
+
+当前配置由 `AgentConfig.from_env()` 读取：
+
+| 环境变量 | 必需 | 默认值 | 用途 |
+|---|---|---|---|
+| `DEEPSEEK_API_KEY` | 是 | 无 | DeepSeek 认证，只从进程环境读取且不会进入配置对象的 `repr` |
+| `DEEPSEEK_BASE_URL` | 否 | `https://api.deepseek.com` | OpenAI 兼容 Chat Completions 地址 |
+| `DEEPSEEK_MODEL` | 否 | `deepseek-v4-flash` | 模型名 |
+| `CODING_AGENT_MAX_ITERATIONS` | 否 | `20` | 单任务最大模型轮数 |
+| `CODING_AGENT_COMMAND_TIMEOUT` | 否 | `30` | Bash 命令超时秒数 |
+
+可复制 `.env.example` 查看变量名和非敏感默认值，但项目不会自动读取 `.env` 文件。最终 CLI 预计采用以下形式，具体入口以 CLI 实现后的文档为准：
 
 ```bash
 export DEEPSEEK_API_KEY="your-api-key"
 coding-agent --workspace /path/to/project
 ```
 
-真实 API Key 不得写入仓库、日志、README 或演示视频。模型名和 DeepSeek Base URL 将允许通过环境变量或 CLI 配置覆盖。
+真实 API Key 不得写入仓库、日志、README 或演示视频。DeepSeekProvider 当前显式关闭思考模式，因为思考模式的工具调用还要求保存并逐轮回传 `reasoning_content`，而第一版内部 `Message` 尚未包含该字段。
 
 ## 文档导航
 

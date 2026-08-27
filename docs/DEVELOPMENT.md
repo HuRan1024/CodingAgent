@@ -5,7 +5,7 @@
 - 项目：CodingAgent
 - 用途：定义环境、开发循环、质量门禁、文档同步和 Git 审批流程
 - 适用范围：所有代码、测试、文档和交付准备工作
-- 当前状态：已确认，待首次实施
+- 当前状态：已确认，Task 1 至 Task 4 已实施
 - 最后核对日期：2026-08-27
 - 权威内容：开发方法、轻重测试边界、commit 和 push 审批规则
 
@@ -13,21 +13,21 @@
 
 主要开发与演示环境为 WSL2/Ubuntu 或原生 Linux。Python 版本要求为 3.11 及以上。仓库不应依赖 `/mnt/d` 等本机特定路径；若使用 WSL，优先把工作副本放在 Linux 文件系统中。
 
-计划中的核心运行依赖只有模型 API 客户端。开发依赖包括 pytest、pytest-cov 和 Ruff。具体安装命令必须在项目初始化并实际验证后写入 README，当前文档不声称尚未验证的命令可用。
+核心运行依赖只有 OpenAI Python 客户端，用于调用 DeepSeek 的 OpenAI 兼容 Chat Completions API。开发依赖包括 pytest、pytest-cov 和 Ruff；安装命令及当前验证边界记录在 README 和 `docs/PROJECT_STATE.md`。
 
 ## 2. 配置和凭据
 
-计划使用以下环境变量，最终名称以实现为准：
+已实现以下环境变量：
 
 ```text
 DEEPSEEK_API_KEY
-DEEPSEEK_BASE_URL
-DEEPSEEK_MODEL
-CODING_AGENT_MAX_ITERATIONS
-CODING_AGENT_COMMAND_TIMEOUT
+DEEPSEEK_BASE_URL=https://api.deepseek.com
+DEEPSEEK_MODEL=deepseek-v4-flash
+CODING_AGENT_MAX_ITERATIONS=20
+CODING_AGENT_COMMAND_TIMEOUT=30
 ```
 
-真实 API Key 只能存在于进程环境或未入库本地配置。`.env.example` 只能包含变量名和假值。开发、测试、异常报告、终端截图和视频均不得泄露凭据；若凭据曾被提交，必须立即作废更换，而不是只删除文件。
+只有 `DEEPSEEK_API_KEY` 必需；空白可选值回落到上述默认值，非法数值在 Agent 循环启动前报错。真实 API Key 只能存在于进程环境或未入库本地配置。`.env.example` 只能包含变量名、空 Key 和非敏感默认值。开发、测试、异常报告、终端截图和视频均不得泄露凭据；若凭据曾被提交，必须立即作废更换，而不是只删除文件。
 
 ## 3. 开发方法
 
