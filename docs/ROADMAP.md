@@ -98,15 +98,18 @@ examples/demo_project/                可重复演示项目
 **Files:**
 - Create: `pyproject.toml`
 - Create: `.env.example`
+- Modify: `.gitignore`
 - Create: `src/coding_agent/__init__.py`
+- Create: `src/coding_agent/models/__init__.py`
 - Create: `src/coding_agent/models/types.py`
+- Create: `src/coding_agent/tools/__init__.py`
 - Create: `src/coding_agent/tools/base.py`
 - Create: `src/coding_agent/session.py`
 - Create: `tests/unit/test_types.py`
 
 **Interfaces:**
 - Consumes: `docs/REQUIREMENTS.md` 和 `docs/ARCHITECTURE.md` 中的数据模型约束。
-- Produces: `Message`、`ToolCall`、`UsageInfo`、`ModelResponse`、`ToolError`、`ToolResult`、`PlanItem`、`SessionState` 及其 `to_dict()` / `from_dict()` 边界。
+- Produces: `MessageRole`、`PlanStatus`、`AgentPhase`、`Message`、`ToolCall`、`UsageInfo`、`ModelResponse`、`ToolError`、`ToolResult`、`PlanItem`、`SessionState` 及其严格的 `to_dict()` / `from_dict()` 边界。
 
 - [ ] **Step 1: 写内部类型的失败测试**
 
@@ -131,11 +134,10 @@ Expected: FAIL，原因是 `coding_agent` 类型尚未定义，而不是测试�
 name = "coding-agent"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = ["openai"]
-
-[project.scripts]
-coding-agent = "coding_agent.cli:main"
+dependencies = []
 ```
+
+第一阶段不声明尚不可用的 CLI 入口，也不提前加入 OpenAI 客户端；分别在 Task 6 和 Task 4 实际实现对应功能时添加。
 
 - [ ] **Step 4: 实现可序列化领域类型**
 
@@ -154,7 +156,7 @@ class SessionState:
     messages: list[Message] = field(default_factory=list)
     task_summaries: list[dict[str, object]] = field(default_factory=list)
     current_plan: list[PlanItem] = field(default_factory=list)
-    phase: str = "initializing"
+    phase: AgentPhase = AgentPhase.INITIALIZING
     iteration_count: int = 0
     consecutive_error_count: int = 0
 ```

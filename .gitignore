@@ -67,3 +67,24 @@ vcpkg_installed/
 # test output & cache
 Testing/
 .cache/
+
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Python environments and local configuration
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+
+# Python build and coverage output
+dist/
+*.egg-info/
+.coverage
+.coverage.*
+htmlcov/
