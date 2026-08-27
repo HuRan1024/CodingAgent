@@ -1,0 +1,221 @@
+# CodingAgent 架构设计
+
+## 文档上下文
+
+- 项目：CodingAgent
+- 用途：定义第一版正式方案的系统边界、组件职责、状态机、数据流和安全模型
+- 适用范围：Python CLI、DeepSeek 默认适配器、单 Agent 规划执行闭环
+- 当前状态：已确认，待实现
+- 最后核对日期：2026-08-27
+- 权威内容：组件接口边界、运行阶段和核心策略
+
+## 1. 架构目标
+
+系统需要在不使用 Agent 框架的前提下，清晰实现以下闭环：用户任务进入持续 CLI，Agent 检查工作区并生成计划，通过模型工具调用执行本地文件和 Bash 操作，根据观察结果修正行为，运行验证，最后在满足完成条件后返回报告。
+
+用户可见特色是“规划、执行、验证”；底层核心是工程可靠性。系统选择分层单 Agent 状态机，在可解释性和开发成本之间取得平衡。
+
+## 2. 系统边界
+
+系统负责：
+
+- 维护本地会话和模型活动上下文；
+- 调用 DeepSeek 兼容 Chat Completions API；
+- 定义、解析、校验和执行本地工具；
+- 管理任务计划及 Agent 阶段；
+- 执行有限重试、超时和终止判断；
+- 记录结构化运行事件；
+- 输出计划、执行进度和最终报告。
+
+系统不负责：
+
+- 在服务端执行代码或保存文件；
+- 对恶意模型或恶意项目提供强隔离；
+- 自动提交或推送 Git；
+- 自动安装任意依赖；
+- 多 Agent 调度；
+- 图形界面。
+
+## 3. 逻辑架构
+
+```text
+CLI / InteractiveSession
+            |
+      AgentController
+       |-- AgentStateMachine
+       |-- ConversationManager
+       |-- PlanManager
+       |-- TerminationPolicy
+       |-- ModelProvider
+       |    `-- DeepSeekProvider
+       `-- ToolRuntime
+            |-- ToolRegistry
+            |-- ToolPolicy
+            |-- FileTools
+            |-- BashTool
+            `-- ControlTools
+```
+
+### 3.1 CLI 与持续会话
+
+CLI 负责解析工作区和运行参数、读取用户输入、展示事件并处理 `/help`、`/clear`、`/exit`。它不得包含模型选择、工具分发或终止判断。一个进程内可顺序执行多个用户任务；每个任务拥有独立计划，但可引用此前任务摘要。
+
+### 3.2 AgentController
+
+Controller 是唯一主编排器。它接收 `SessionState`，构造模型请求，解析标准化响应，调用工具运行时，写回工具结果，推进计划和状态，并在每轮末调用终止策略。它不直接读写文件、启动子进程或依赖 DeepSeek SDK 类型。
+
+### 3.3 ModelProvider
+
+Provider 隔离模型厂商协议。核心接口接收内部 `Message` 列表和工具 Schema，返回内部 `ModelResponse`。第一版实现 `DeepSeekProvider`，默认 Base URL 为 DeepSeek 官方接口，模型名通过配置覆盖。
+
+模型返回的工具参数始终视为不可信输入。Provider 负责解析传输格式，ToolRuntime 负责语义校验和权限判断。
+
+### 3.4 ConversationManager
+
+ConversationManager 保存完整消息历史，并为每次请求构造受预算限制的活动上下文。完整事件日志和发送给模型的上下文是两个不同概念：前者用于审计，后者用于决策。
+
+保留优先级从高到低为：系统约束、当前任务、当前计划、最近错误、近期交互、已完成任务摘要、较旧工具细节。第一版采用保守长度估算和确定性截断，不依赖精确厂商 tokenizer。
+
+### 3.5 PlanManager
+
+计划项包含稳定 ID、描述、状态和验证方法。状态为 `pending`、`in_progress`、`completed` 或 `blocked`。计划由模型通过 `update_plan` 创建或更新，Manager 校验状态转换并保留变更记录。
+
+第一轮计划展示后自动执行。底层保留 `stop_after_plan` 和 `require_plan_approval` 策略位置，以便增量实现 `--plan-only` 或用户批准。
+
+### 3.6 ToolRuntime
+
+ToolRegistry 保存工具实现并生成 API 所需 JSON Schema。ToolPolicy 在执行前统一完成参数、路径和风险校验。工具结果统一转换成 `ToolResult`，异常不直接穿透 Agent 循环。
+
+第一版工具：
+
+- `list_directory`
+- `read_file`
+- `search_text`
+- `write_file`
+- `replace_text`
+- `run_command`
+- `update_plan`
+- `finish_task`
+
+多工具调用按响应顺序执行，以避免读写依赖和并发冲突。
+
+### 3.7 TerminationPolicy
+
+终止判断集中管理。模型调用 `finish_task` 只表示完成意图，Controller 还必须检查计划状态和验证证据。不满足条件时返回结构化拒绝，让模型继续处理。
+
+非成功终止至少包括：用户取消、最大轮数、任务总超时、连续错误、重复动作、上下文耗尽、模型失败和内部异常。
+
+### 3.8 Observability
+
+事件系统记录状态转换、模型调用、工具调用、计划更新、重试、终止原因、耗时、截断情况和 token 使用。日志不得包含 API Key；普通模式输出简洁错误，调试模式才输出完整堆栈。
+
+## 4. 内部数据模型
+
+```text
+Message
+  role: system | user | assistant | tool
+  content: string
+  tool_call_id: optional string
+  tool_calls: list[ToolCall]
+
+ToolCall
+  id: string
+  name: string
+  arguments: dictionary
+
+ModelResponse
+  message: Message
+  finish_reason: string
+  usage: UsageInfo
+
+ToolResult
+  call_id: string
+  tool_name: string
+  success: bool
+  data: serializable value
+  error: optional ToolError
+  metadata: duration and truncation information
+
+PlanItem
+  id: string
+  description: string
+  status: pending | in_progress | completed | blocked
+  verification: string
+
+SessionState
+  session_id
+  workspace_root
+  messages
+  task_summaries
+  current_plan
+  agent_phase
+  iteration_count
+  consecutive_error_count
+  context_statistics
+```
+
+这些类型必须可以转换为普通字典，以支持测试、日志和后续会话持久化。API Key、环境变量快照和其他凭据不得进入 `SessionState`。
+
+## 5. 状态机
+
+```text
+INITIALIZING
+      |
+  PLANNING ---- plan-only ----> COMPLETED
+      |
+  EXECUTING <---- recoverable failure ----+
+      |                                    |
+  VERIFYING -------- validation failed ----+
+      |
+  COMPLETED
+
+任意活动状态可因用户取消或不可恢复错误进入 CANCELLED / FAILED。
+```
+
+第一轮实际策略为：生成计划后自动进入执行，不等待用户批准。Plan 模式是后续策略增量，不是另一套 Agent 实现。
+
+## 6. 单轮数据流
+
+1. ContextManager 从 `SessionState` 构造模型上下文。
+2. ModelProvider 调用 DeepSeek 并返回标准化 `ModelResponse`。
+3. Controller 区分普通文本、工具调用和异常响应。
+4. ToolRuntime 顺序校验并执行工具调用。
+5. 每个 `ToolResult` 写入消息历史和事件日志。
+6. PlanManager 更新计划状态。
+7. TerminationPolicy 检查成功、失败或继续条件。
+8. 若继续，进入下一轮；若结束，生成结构化任务摘要并返回 CLI。
+
+普通文本且没有工具调用时，不立即视为成功。Controller 可提示模型继续使用工具或通过 `finish_task` 正式结束；连续不符合协议时安全终止。
+
+## 7. 上下文策略
+
+每次请求必须保留系统约束、当前用户任务、当前计划、最近错误和近期交互。单次工具输出先按独立上限截断；总体预算达到约 70% 至 80% 时，从旧工具细节开始裁剪。
+
+每个已完成任务生成 `TaskSummary`，包含用户请求、结果、修改文件、验证命令、验证结果和限制。后续任务携带摘要，而不是此前全部原始工具输出。`/clear` 清空活动历史和任务摘要，但不回滚工作区文件。
+
+## 8. 错误和恢复
+
+- 配置错误：启动阶段失败，不进入 Agent 循环。
+- 可恢复 API 错误：有限重试，最多三次，并使用递增等待。
+- 非法模型输出：不执行工具，结构化反馈并允许重新生成。
+- 权限或路径错误：拒绝执行，不允许模型绕过策略。
+- 命令非零退出：作为有效观察结果返回，不等同于运行时崩溃。
+- 命令超时：终止进程组并记录部分输出。
+- 内部异常：保留会话一致性，普通模式隐藏敏感堆栈。
+
+## 9. 安全模型
+
+文件路径先相对于工作区解析，再规范化并检查最终真实路径仍位于根目录内。必须考虑绝对路径、`..` 和符号链接逃逸。
+
+BashTool 固定工作目录、限制时长和输出，并识别明显危险命令。由于子进程仍以当前用户权限运行，命令理论上可能访问工作区外资源；因此该设计只能称为安全护栏。需要强隔离时，应由用户在容器或受限账户中运行整个 Agent。
+
+## 10. 增量扩展点
+
+- Plan 模式：增加执行策略和 CLI 参数，不改主循环。
+- 会话恢复：为 `SessionState` 增加 `SessionStore`。
+- 其他模型：实现新的 `ModelProvider`。
+- 新工具：实现统一 Tool 接口并注册，不改 Controller。
+
+## 11. 验证与维护
+
+验证本文时，应检查代码目录与组件职责、状态枚举、工具清单、内部类型和测试名称是否一致。新增跨组件依赖、状态或安全边界时必须更新本文；重大选择同时记录 ADR。本文不能把计划行为表述为已实现事实，实际状态以 `docs/PROJECT_STATE.md` 为准。
