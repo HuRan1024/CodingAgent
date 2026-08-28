@@ -13,7 +13,7 @@ from coding_agent.models.types import (
     ToolCall,
     UsageInfo,
 )
-from coding_agent.session import SessionState
+from coding_agent.session import SessionState, TaskSummary
 from coding_agent.tools.base import ToolError, ToolResult
 
 
@@ -28,11 +28,14 @@ def _state_with_nested_values() -> SessionState:
         ]
     )
     state.task_summaries.append(
-        {
-            "request": "inspect the project",
-            "files_changed": [],
-            "verified": True,
-        }
+        TaskSummary(
+            user_request="inspect the project",
+            result="inspection completed",
+            files_changed=[],
+            verification_commands=["read_file README.md"],
+            verification_results=["README.md was readable"],
+            limitations=[],
+        )
     )
     state.current_plan.append(
         PlanItem(
@@ -46,6 +49,7 @@ def _state_with_nested_values() -> SessionState:
     state.iteration_count = 2
     state.consecutive_error_count = 1
     state.context_statistics["estimated_characters"] = 128
+    state.active_task_start_index = 1
     return state
 
 
@@ -55,6 +59,50 @@ def test_session_state_round_trip_preserves_nested_domain_objects() -> None:
     restored = SessionState.from_dict(state.to_dict())
 
     assert restored == state
+
+
+def test_task_summary_round_trip_isolates_mutable_lists() -> None:
+    summary = TaskSummary(
+        user_request="fix parser",
+        result="tests passed",
+        files_changed=["src/parser.py"],
+        verification_commands=["pytest tests/test_parser.py -q"],
+        verification_results=["3 passed"],
+        limitations=["coverage not run"],
+    )
+
+    payload = summary.to_dict()
+    restored = TaskSummary.from_dict(payload)
+    payload["files_changed"].append("unexpected.py")  # type: ignore[union-attr]
+
+    assert restored == summary
+    assert restored.files_changed == ["src/parser.py"]
+
+
+def test_session_round_trip_preserves_active_task_boundary() -> None:
+    state = SessionState.new("/tmp/project")
+    state.messages.extend(
+        [
+            Message(role=MessageRole.SYSTEM, content="system constraints"),
+            Message(role=MessageRole.USER, content="current task"),
+        ]
+    )
+    state.active_task_start_index = 1
+
+    restored = SessionState.from_dict(state.to_dict())
+
+    assert restored.active_task_start_index == 1
+
+
+@pytest.mark.parametrize("value", [-1, 2, 1.5, "1"])
+def test_session_rejects_invalid_active_task_boundary(value: object) -> None:
+    with pytest.raises((TypeError, ValueError), match="active_task_start_index"):
+        SessionState(
+            session_id=str(UUID("12345678-1234-5678-1234-567812345678")),
+            workspace_root="/tmp/project",
+            messages=[Message(role=MessageRole.USER, content="task")],
+            active_task_start_index=value,  # type: ignore[arg-type]
+        )
 
 
 def test_domain_objects_serialize_to_json() -> None:

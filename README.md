@@ -4,9 +4,9 @@ CodingAgent 是一个面向软件工程推免考核项目的 Linux-first Python 
 
 ## 当前状态
 
-项目已完成工程骨架、内部类型、确定性 FakeModel、统一工具运行时、五个文件工具、Bash 工具、工作区级安全护栏、环境配置、DeepSeekProvider，以及规划、执行、验证状态机。Provider 已能在非思考模式下转换内部消息与工具 Schema，解析普通文本、多个工具调用、finish reason 和 usage，并对网络、限流及服务端错误实施最多三次调用的有限重试；相关本地测试已在 Python 3.11 中通过。
+项目已完成工程骨架、内部类型、确定性 FakeModel、统一工具运行时、文件与 Bash 工具、工作区级安全护栏、DeepSeekProvider、规划执行验证状态机、受限活动上下文、结构化事件和持续交互 CLI。Provider 已能在非思考模式下转换内部消息与工具 Schema，解析普通文本、多个工具调用、finish reason 和 usage，并对网络、限流及服务端错误实施最多三次调用的有限重试；相关本地测试已在 Python 3.11 中通过。
 
-当前产物是可导入、可测试的 Python 核心库，还没有用户交互 CLI。DeepSeek 普通文本响应与单次工具调用已通过真实 API 契约测试；每个任务现在必须先建立有效计划，只有 `finish_task` 同时满足计划全部完成、非空验证说明和 Controller 实际观察到的成功验证工具结果时，才能正式成功。普通 assistant 文本仍只会以非成功的 `assistant_response` 停止循环。
+当前 CLI 可在同一进程内连续处理多个任务，并支持 `/help`、`/clear` 和 `/exit`。每个任务保留完整进程内消息，同时生成类型化摘要；后续模型请求只携带历史摘要和当前任务的受限上下文，不重复发送此前任务的全部原始工具输出。DeepSeek 普通文本、工具调用、工具结果回传和控制工具 Schema 已通过真实 API 契约测试；每个任务必须先建立有效计划，只有 `finish_task` 同时满足计划全部完成和 Controller 实际观察到的成功验证证据时，才能正式成功。普通 assistant 文本仍只会以非成功的 `assistant_response` 停止循环。
 
 Controller 向模型提供八个工具：`list_directory`、`read_file`、`search_text`、`write_file`、`replace_text`、`run_command`、`update_plan` 和 `finish_task`。文件工具只接受工作区内的 POSIX 相对路径；危险命令因尚无审批界面会返回 `approval_required`，不会启动子进程。`finish_task` 只是完成请求，最终结果由 TerminationPolicy 裁决。
 
@@ -27,7 +27,7 @@ Controller 向模型提供八个工具：`list_directory`、`read_file`、`searc
 
 本项目的路径限制、危险命令识别、超时和审批机制属于工作区级安全护栏，不是完整的系统级安全沙箱。
 
-## 配置与计划中的运行方式
+## 配置与运行方式
 
 运行依赖为 OpenAI Python 客户端，开发依赖为 pytest、pytest-cov 和 Ruff。当前在 WSL/Python 3.11 中验证过的 uv 环境与可编辑安装命令为：
 
@@ -46,14 +46,30 @@ uv pip install --python .venv/bin/python --editable=.[dev]
 | `CODING_AGENT_MAX_ITERATIONS` | 否 | `20` | 单任务最大模型轮数 |
 | `CODING_AGENT_COMMAND_TIMEOUT` | 否 | `30` | Bash 命令超时秒数 |
 
-可复制 `.env.example` 查看变量名和非敏感默认值，但项目不会自动读取 `.env` 文件。最终 CLI 预计采用以下形式，具体入口以 CLI 实现后的文档为准：
+可复制 `.env.example` 查看变量名和非敏感默认值，但项目不会自动读取 `.env` 文件。用户需要先把变量导出到当前进程环境，再启动 CLI；工作区是可选的位置参数，默认值为当前目录：
 
 ```bash
 export DEEPSEEK_API_KEY="your-api-key"
-coding-agent --workspace /path/to/project
+coding-agent /path/to/project
 ```
 
+也可在未安装脚本入口时从仓库运行：
+
+```bash
+.venv/bin/python -m coding_agent.cli /path/to/project
+```
+
+交互命令：`/help` 显示帮助，`/clear` 清空进程内消息、摘要、计划和计数但不回滚工作区文件，`/exit` 或 EOF 正常退出。输入阶段 Ctrl+C 取消本次输入并继续；同步模型调用期间能否立即中断仍取决于 Python 和底层 SDK。
+
+活动上下文默认以 60,000 字符预算和 75% 目标占用构造，单个 tool 消息在上下文副本中最多保留 8,000 字符并带头尾截断元数据。字符数是确定性近似，不是厂商精确 token 计算。完整历史、摘要和事件仅在当前进程内保存；当前没有持久日志或退出后会话恢复。
+
 真实 API Key 不得写入仓库、日志、README 或演示视频。DeepSeekProvider 当前显式关闭思考模式，因为思考模式的工具调用还要求保存并逐轮回传 `reasoning_content`，而第一版内部 `Message` 尚未包含该字段。
+
+## 隔离演示项目
+
+`tests/fixtures/demo_projects/happy_path` 保存唯一的不可变演示基线：一个故意只实现小写转换的用户名规范化函数，目标是补齐去除首尾空白、分隔符归一化和无效输入检查。基线测试稳定为 `3 failed`，正确修复后为 `3 passed`。
+
+真实 Agent 和 CLI 测试通过 `tests.support.demo_projects.prepare_demo_project()` 创建新的 `tests/.demo_runs/` 副本，拒绝覆盖已有目录并保留每次运行现场；黄金基线不会被 Agent 直接修改。该运行目录已被 Git 忽略，不能作为提交内容。
 
 ## 文档导航
 

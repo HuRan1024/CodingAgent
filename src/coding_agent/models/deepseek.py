@@ -16,6 +16,13 @@ from coding_agent.models.types import (
     ToolCall,
     UsageInfo,
 )
+from coding_agent.observability.events import (
+    AgentEvent,
+    EventKind,
+    EventSink,
+    NullEventSink,
+    emit_safely,
+)
 
 _RECOVERABLE_CONNECTION_ERROR_NAMES = {
     "APIConnectionError",
@@ -31,6 +38,7 @@ class DeepSeekProvider:
         *,
         max_attempts: int = 3,
         sleep: Callable[[float], object] = time.sleep,
+        event_sink: EventSink | None = None,
     ) -> None:
         if not model.strip():
             raise ValueError("model must not be empty")
@@ -40,9 +48,15 @@ class DeepSeekProvider:
         self._model = model.strip()
         self._max_attempts = max_attempts
         self._sleep = sleep
+        self._event_sink = event_sink or NullEventSink()
 
     @classmethod
-    def from_config(cls, config: AgentConfig) -> DeepSeekProvider:
+    def from_config(
+        cls,
+        config: AgentConfig,
+        *,
+        event_sink: EventSink | None = None,
+    ) -> DeepSeekProvider:
         try:
             from openai import OpenAI
         except ImportError as exc:  # pragma: no cover - packaging failure path
@@ -50,6 +64,7 @@ class DeepSeekProvider:
         return cls(
             client=OpenAI(api_key=config.api_key, base_url=config.base_url),
             model=config.model,
+            event_sink=event_sink,
         )
 
     def complete(
@@ -75,7 +90,24 @@ class DeepSeekProvider:
                 error = _map_client_error(exc)
                 if not error.retryable or attempt == self._max_attempts:
                     raise error from exc
-                self._sleep(0.5 * (2 ** (attempt - 1)))
+                delay_seconds = 0.5 * (2 ** (attempt - 1))
+                emit_safely(
+                    self._event_sink,
+                    AgentEvent.now(
+                        EventKind.MODEL_RETRY,
+                        session_id=None,
+                        data={
+                            "attempt": attempt,
+                            "next_attempt": attempt + 1,
+                            "delay_seconds": delay_seconds,
+                            "error_type": error.error_type,
+                            "retryable": error.retryable,
+                            "request_id": error.request_id,
+                            "status_code": error.status_code,
+                        },
+                    ),
+                )
+                self._sleep(delay_seconds)
         if raw_response is None:  # pragma: no cover - guarded by the loop above
             raise ModelProviderError("internal_error", retryable=False)
         return _parse_chat_completion(raw_response)

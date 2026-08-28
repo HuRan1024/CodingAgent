@@ -8,6 +8,7 @@ import pytest
 from coding_agent.models.base import ModelProviderError
 from coding_agent.models.deepseek import DeepSeekProvider
 from coding_agent.models.types import Message, MessageRole, ToolCall
+from coding_agent.observability.events import EventKind, RecordingEventSink
 
 
 class RecordingCompletions:
@@ -221,6 +222,50 @@ def test_provider_retries_recoverable_api_errors_with_increasing_delays() -> Non
     assert delays == [0.5, 1.0]
 
 
+def test_provider_emits_one_sanitized_event_for_each_actual_retry() -> None:
+    client = RecordingClient(
+        StubApiError(429, request_id="request-rate-limit"),
+        StubApiError(503, request_id="request-server"),
+        _response(content="recovered"),
+    )
+    delays: list[float] = []
+    sink = RecordingEventSink(sensitive_values=["secret-value"])
+    provider = DeepSeekProvider(
+        client=client,
+        model="deepseek-v4-flash",
+        sleep=delays.append,
+        event_sink=sink,
+    )
+
+    provider.complete([Message(role=MessageRole.USER, content="retry")], [])
+
+    assert [event["kind"] for event in sink.events] == [
+        EventKind.MODEL_RETRY.value,
+        EventKind.MODEL_RETRY.value,
+    ]
+    assert [event["data"] for event in sink.events] == [
+        {
+            "attempt": 1,
+            "next_attempt": 2,
+            "delay_seconds": 0.5,
+            "error_type": "rate_limit_error",
+            "retryable": True,
+            "request_id": "request-rate-limit",
+            "status_code": 429,
+        },
+        {
+            "attempt": 2,
+            "next_attempt": 3,
+            "delay_seconds": 1.0,
+            "error_type": "server_error",
+            "retryable": True,
+            "request_id": "request-server",
+            "status_code": 503,
+        },
+    ]
+    assert "secret-value" not in str(sink.events)
+
+
 def test_provider_retries_sdk_connection_errors() -> None:
     client = RecordingClient(APIConnectionError("connection detail"), _response(content="ok"))
     delays: list[float] = []
@@ -240,7 +285,12 @@ def test_provider_retries_sdk_connection_errors() -> None:
 def test_provider_maps_authentication_error_without_retry_or_secret_detail() -> None:
     error = StubApiError(401, message="Bearer secret-value was rejected")
     client = RecordingClient(error)
-    provider = DeepSeekProvider(client=client, model="deepseek-v4-flash")
+    sink = RecordingEventSink(sensitive_values=["secret-value"])
+    provider = DeepSeekProvider(
+        client=client,
+        model="deepseek-v4-flash",
+        event_sink=sink,
+    )
 
     with pytest.raises(ModelProviderError) as caught:
         provider.complete([Message(role=MessageRole.USER, content="hello")], [])
@@ -250,6 +300,7 @@ def test_provider_maps_authentication_error_without_retry_or_secret_detail() -> 
     assert caught.value.request_id == "request-test"
     assert "secret-value" not in str(caught.value)
     assert len(client.completions.requests) == 1
+    assert sink.events == []
 
 
 def test_provider_stops_after_three_recoverable_attempts() -> None:

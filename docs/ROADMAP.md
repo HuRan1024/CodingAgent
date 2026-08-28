@@ -605,10 +605,9 @@ Run: `pytest tests/unit/test_context_manager.py tests/unit/test_events.py tests/
 **Files:**
 - Create: `tests/integration/test_failure_recovery.py`
 - Create: `tests/integration/test_requirement_matrix.py`
-- Create: `examples/demo_project/README.md`
-- Create: `examples/demo_project/pyproject.toml`
-- Create: `examples/demo_project/src/demo_app.py`
-- Create: `examples/demo_project/tests/test_demo_app.py`
+- Create: `tests/fixtures/demo_projects/happy_path/`
+- Create: `tests/support/demo_projects.py`
+- Create: `tests/contract/test_live_agent_e2e.py`
 - Modify: `docs/REQUIREMENTS.md`
 - Modify: `docs/TESTING.md`
 - Modify: `docs/PROJECT_STATE.md`
@@ -621,17 +620,17 @@ Run: `pytest tests/unit/test_context_manager.py tests/unit/test_events.py tests/
 
 响应序列必须明确包含计划、读取、修改、失败测试、再次修改、成功测试和 `finish_task`，并断言计划及验证证据。
 
-- [ ] **Step 2: 创建最小演示项目**
+- [x] **Step 2: 创建最小演示项目**
 
-演示任务应能在几分钟内完成，初始测试稳定失败，目标容易在两分钟视频中解释。演示项目不包含真实凭据或网络依赖。
+演示任务应能在几分钟内完成，初始测试稳定失败，目标容易在两分钟视频中解释。演示项目不包含真实凭据或网络依赖。2026 年 8 月 28 日按用户决定只保留一个 `happy_path` 黄金基线，并置于 `tests/fixtures/demo_projects/`；成功与恢复使用隔离副本和不同任务提示覆盖，避免维护内容重复的第二个项目。
 
-- [ ] **Step 3: 运行演示项目自身的针对性测试**
+- [x] **Step 3: 运行演示项目自身的针对性测试**
 
-Run: `pytest examples/demo_project/tests/test_demo_app.py -q`
+Run: `pytest tests/unit/test_demo_projects.py -q`
 
-Expected: 初始场景按设计失败。该失败是演示输入的一部分，不代表主项目测试失败。
+Expected: 辅助函数测试通过，并确认隔离副本的 `scenario_tests.py` 初始稳定为 `3 failed`。该嵌套失败是演示输入的一部分，不代表主项目测试失败。
 
-- [ ] **Step 4: 请求完整集成测试授权**
+- [x] **Step 4: 请求完整集成测试授权**
 
 说明命令、预计耗时、不联网及临时文件影响，获批后运行：
 
@@ -639,11 +638,11 @@ Expected: 初始场景按设计失败。该失败是演示输入的一部分，�
 pytest tests/integration -q
 ```
 
-- [ ] **Step 5: 请求真实 DeepSeek 端到端授权**
+- [x] **Step 5: 请求真实 DeepSeek 端到端授权**
 
 说明模型、预计 API 费用、工作区副本和文件影响，获批后在演示项目副本运行 CLI。不得让 Agent 直接修改唯一演示基线。
 
-- [ ] **Step 6: 更新需求证据而不夸大状态**
+- [x] **Step 6: 更新需求证据而不夸大状态**
 
 只有实际通过的需求才从“计划中”改为“已实现”；未运行的真实 API 或端到端验证必须保留为未验证。
 

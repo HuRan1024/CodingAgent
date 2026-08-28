@@ -74,9 +74,9 @@ Provider 隔离模型厂商协议。核心接口接收内部 `Message` 列表和
 
 ### 3.4 ConversationManager
 
-ConversationManager 保存完整消息历史，并为每次请求构造受预算限制的活动上下文。完整事件日志和发送给模型的上下文是两个不同概念：前者用于审计，后者用于决策。
+SessionState 保存完整进程内消息历史；ConversationManager 从该状态为每次请求构造新的受预算限制活动上下文，不修改原始消息。完整消息历史和发送给模型的上下文是两个不同概念：前者用于进程内审计，后者用于当前决策。
 
-保留优先级从高到低为：系统约束、当前任务、当前计划、最近错误、近期交互、已完成任务摘要、较旧工具细节。第一版采用保守长度估算和确定性截断，不依赖精确厂商 tokenizer。
+保留优先级从高到低为：系统约束、当前任务、当前计划、最近错误、近期交互、已完成任务摘要、较旧工具细节。默认总体预算为 60,000 字符，目标占用为 75%，活动上下文中的单个 tool 消息上限为 8,000 字符；第一版采用保守字符估算和确定性头尾截断，不依赖精确厂商 tokenizer。assistant 工具调用与对应 tool 结果作为原子交互组选择，避免产生不完整协议片段；强制内容自身超限时设置 `context_statistics.exhausted=true` 并由终止策略停止任务。
 
 ### 3.5 PlanManager
 
@@ -111,11 +111,11 @@ ToolRegistry 保存工具实现并按注册顺序生成 API 所需 JSON Schema�
 
 有效证据包括退出码为 0 且未超时的 `run_command`，以及成功的 `list_directory`、`read_file` 或 `search_text`；写文件、替换文本、计划更新、普通文本、失败工具、非零命令和超时命令均不算验证证据。成功的文件写入或替换会清空此前证据，后续失败或超时的验证尝试也会使旧证据失效，确保完成依据晚于最近一次修改且没有被更新的失败结果推翻。
 
-已实现的非成功终止包括：用户取消、最大轮数、任务总超时、连续错误、重复动作、上下文耗尽、模型失败、内部异常和普通文本响应。默认总超时为 300 秒，连续错误和重复动作阈值均为 3；阈值和单调时钟可注入测试。上下文耗尽由后续 ContextManager 设置 `context_statistics.exhausted`，当前策略已能识别该信号。
+已实现的非成功终止包括：用户取消、最大轮数、任务总超时、连续错误、重复动作、上下文耗尽、模型失败、内部异常和普通文本响应。默认总超时为 300 秒，连续错误和重复动作阈值均为 3；阈值和单调时钟可注入测试。ConversationManager 设置 `context_statistics.exhausted` 后，Controller 会在调用模型前由终止策略停止任务。
 
 ### 3.8 Observability
 
-事件系统记录状态转换、模型调用、工具调用、计划更新、重试、终止原因、耗时、截断情况和 token 使用。日志不得包含 API Key；普通模式输出简洁错误，调试模式才输出完整堆栈。
+事件系统通过可注入 EventSink 记录状态转换、上下文构造、模型调用、工具调用、计划更新、Provider 重试和终止原因。模型完成事件包含耗时与内部 UsageInfo，工具完成事件包含成功状态、结构化错误与 Runtime metadata。RecordingEventSink 用于测试，ConsoleEventSink 为 CLI 输出脱敏单行事件，NullEventSink 保持默认静默；sink 异常由 `emit_safely` 隔离，不得破坏 Agent 主循环。字段名和显式敏感值在进入外部 sink 前递归脱敏，API Key、认证头和密码不得输出。当前不持久化事件文件，也不输出内部堆栈。
 
 ## 4. 内部数据模型
 
@@ -156,10 +156,19 @@ SessionState
   messages
   task_summaries
   current_plan
-  agent_phase
+  phase
   iteration_count
   consecutive_error_count
   context_statistics
+  active_task_start_index
+
+TaskSummary
+  user_request
+  result
+  files_changed
+  verification_commands
+  verification_results
+  limitations
 ```
 
 这些类型必须可以转换为普通字典，以支持测试、日志和后续会话持久化。API Key、环境变量快照和其他凭据不得进入 `SessionState`。
@@ -186,7 +195,7 @@ INITIALIZING
 
 ## 6. 单轮数据流
 
-1. ContextManager 从 `SessionState` 构造模型上下文。
+1. ConversationManager 从 `SessionState` 构造模型上下文，并记录字符预算统计。
 2. ModelProvider 调用 DeepSeek 并返回标准化 `ModelResponse`。
 3. Controller 区分普通文本、工具调用和异常响应。
 4. ToolRuntime 顺序校验并执行工具调用。
@@ -199,7 +208,7 @@ Controller 收到普通文本且没有工具调用时，以 `assistant_response`
 
 ## 7. 上下文策略
 
-每次请求必须保留系统约束、当前用户任务、当前计划、最近错误和近期交互。单次工具输出先按独立上限截断；总体预算达到约 70% 至 80% 时，从旧工具细节开始裁剪。
+每次请求必须保留系统约束、当前用户任务、当前计划和最近错误，并优先选择近期完整交互组。单次工具输出在活动上下文副本中按独立上限保留头尾；总体选择以默认 75% 目标占用为界，旧任务的原始工具细节不再发送。完整 `SessionState.messages` 不因构造或截断而改变。
 
 每个已完成任务生成 `TaskSummary`，包含用户请求、结果、修改文件、验证命令、验证结果和限制。后续任务携带摘要，而不是此前全部原始工具输出。`/clear` 清空活动历史和任务摘要，但不回滚工作区文件。
 
@@ -213,6 +222,7 @@ Controller 收到普通文本且没有工具调用时，以 `assistant_response`
 - 命令超时：终止进程组并记录部分输出。
 - 内部异常：保留会话一致性，普通模式隐藏敏感堆栈。
 - Controller 错误：模型异常映射为 `model_failure`；未预期编排异常映射为固定脱敏的 `internal_error`。连续失败工具结果达到阈值时停止，任一成功工具结果清零连续错误计数。
+- 用户中断：Controller 将 `KeyboardInterrupt` 映射为 `user_cancelled` 并生成任务摘要；输入阶段 Ctrl+C 只取消当前输入。同步 Provider 调用能否立即响应中断取决于 Python 和底层 SDK，本阶段不提供线程级抢占。
 
 ## 9. 安全模型
 

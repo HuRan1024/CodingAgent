@@ -3,6 +3,7 @@ from collections.abc import Mapping
 
 from coding_agent.agent.controller import AgentController, LoopStopReason
 from coding_agent.agent.termination import TerminationPolicy, TerminationReason
+from coding_agent.context.manager import ConversationManager
 from coding_agent.models.fake import FakeModelProvider
 from coding_agent.models.types import (
     AgentPhase,
@@ -13,7 +14,8 @@ from coding_agent.models.types import (
     ToolCall,
     UsageInfo,
 )
-from coding_agent.session import SessionState
+from coding_agent.observability.events import EventKind, RecordingEventSink
+from coding_agent.session import SessionState, TaskSummary
 from coding_agent.tools.base import ToolContext, ToolOutcome, ToolSpec
 from coding_agent.tools.registry import ToolRegistry, ToolRuntime
 
@@ -73,9 +75,48 @@ class VerificationCommandTool:
         )
 
 
+class RecordingWriteTool:
+    spec = ToolSpec(
+        name="write_file",
+        description="Record a successful file write",
+        parameters={
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "minLength": 1},
+                "content": {"type": "string"},
+            },
+            "required": ["path", "content"],
+            "additionalProperties": False,
+        },
+    )
+
+    def run(
+        self,
+        arguments: Mapping[str, JsonValue],
+        context: ToolContext,
+    ) -> ToolOutcome:
+        path = arguments["path"]
+        assert isinstance(path, str)
+        return ToolOutcome(data={"path": path})
+
+
 class ExplodingRuntime(ToolRuntime):
     def execute(self, call):
         raise RuntimeError("sensitive controller detail")
+
+
+class InterruptOnceProvider:
+    def __init__(self, response: ModelResponse) -> None:
+        self.response = response
+        self.calls = 0
+        self.requests: list[list[Message]] = []
+
+    def complete(self, messages, tools):
+        self.requests.append([Message.from_dict(message.to_dict()) for message in messages])
+        self.calls += 1
+        if self.calls == 1:
+            raise KeyboardInterrupt
+        return self.response
 
 
 def _response(message: Message) -> ModelResponse:
@@ -123,6 +164,9 @@ def _controller(
     extra_tools=(),
     runtime_type=ToolRuntime,
     termination_policy=None,
+    conversation_manager=None,
+    event_sink=None,
+    state=None,
 ):
     tool = OrderedEchoTool()
     registry = ToolRegistry()
@@ -130,13 +174,20 @@ def _controller(
     for extra_tool in extra_tools:
         registry.register(extra_tool)
     provider = FakeModelProvider(responses)
-    state = SessionState.new(tmp_path)
+    state = state or SessionState.new(tmp_path)
+    controller_arguments = {
+        "provider": provider,
+        "runtime": runtime_type(registry, ToolContext.new(tmp_path)),
+        "state": state,
+        "max_iterations": max_iterations,
+        "termination_policy": termination_policy,
+    }
+    if conversation_manager is not None:
+        controller_arguments["conversation_manager"] = conversation_manager
+    if event_sink is not None:
+        controller_arguments["event_sink"] = event_sink
     controller = AgentController(
-        provider=provider,
-        runtime=runtime_type(registry, ToolContext.new(tmp_path)),
-        state=state,
-        max_iterations=max_iterations,
-        termination_policy=termination_policy,
+        **controller_arguments,
     )
     return controller, provider, tool, state
 
@@ -237,6 +288,8 @@ def test_agent_converts_provider_exhaustion_to_model_error(tmp_path) -> None:
     assert "no responses" in (report.error or "")
     assert state.consecutive_error_count == 1
     assert state.phase is AgentPhase.FAILED
+    assert len(state.task_summaries) == 1
+    assert "no responses" in state.task_summaries[0].result
 
 
 def test_agent_rejects_execution_before_plan(tmp_path) -> None:
@@ -419,3 +472,198 @@ def test_agent_maps_unexpected_controller_failure_to_internal_error(tmp_path) ->
     assert report.error == "agent failed unexpectedly"
     assert "sensitive" not in report.error
     assert state.phase is AgentPhase.FAILED
+
+
+def test_controller_sends_summary_instead_of_previous_raw_task(tmp_path) -> None:
+    state = SessionState.new(tmp_path)
+    state.messages.extend(
+        [
+            Message(role=MessageRole.USER, content="previous request"),
+            Message(role=MessageRole.ASSISTANT, content="private old raw detail"),
+        ]
+    )
+    state.task_summaries.append(
+        TaskSummary(
+            user_request="previous request",
+            result="previous task result",
+        )
+    )
+    controller, provider, _, state = _controller(
+        tmp_path,
+        [_response(Message(role=MessageRole.ASSISTANT, content="current response"))],
+        conversation_manager=ConversationManager(max_context_chars=4_000),
+        state=state,
+    )
+
+    report = controller.run_task("current request")
+
+    assert report.stop_reason is TerminationReason.ASSISTANT_RESPONSE
+    sent_contents = [message.content or "" for message in provider.requests[0].messages]
+    assert any("previous task result" in content for content in sent_contents)
+    assert "current request" in sent_contents
+    assert all("private old raw detail" not in content for content in sent_contents)
+    assert state.messages[1].content == "private old raw detail"
+
+
+def test_controller_records_one_typed_summary_with_evidence(tmp_path) -> None:
+    verification_tool = VerificationCommandTool()
+    write_tool = RecordingWriteTool()
+    controller, _, _, state = _controller(
+        tmp_path,
+        [
+            _response(
+                Message(
+                    role=MessageRole.ASSISTANT,
+                    content=None,
+                    tool_calls=[_plan_call()],
+                )
+            ),
+            _response(
+                Message(
+                    role=MessageRole.ASSISTANT,
+                    content=None,
+                    tool_calls=[
+                        ToolCall(
+                            id="write-1",
+                            name="write_file",
+                            arguments={
+                                "path": "src/example.py",
+                                "content": "value = 1\n",
+                            },
+                        )
+                    ],
+                )
+            ),
+            _response(
+                Message(
+                    role=MessageRole.ASSISTANT,
+                    content=None,
+                    tool_calls=[
+                        ToolCall(
+                            id="check-1",
+                            name="run_command",
+                            arguments={"command": "pytest -q"},
+                        )
+                    ],
+                )
+            ),
+            _response(
+                Message(
+                    role=MessageRole.ASSISTANT,
+                    content=None,
+                    tool_calls=[_plan_call("completed", call_id="plan-2")],
+                )
+            ),
+            _response(
+                Message(
+                    role=MessageRole.ASSISTANT,
+                    content=None,
+                    tool_calls=[_finish_call()],
+                )
+            ),
+        ],
+        extra_tools=(verification_tool, write_tool),
+    )
+
+    report = controller.run_task("implement")
+
+    assert report.succeeded is True
+    assert len(state.task_summaries) == 1
+    summary = state.task_summaries[0]
+    assert isinstance(summary, TaskSummary)
+    assert summary.user_request == "implement"
+    assert summary.result == "Implemented the requested behavior"
+    assert summary.files_changed == ["src/example.py"]
+    assert summary.verification_commands == ["pytest -q"]
+    assert len(summary.verification_results) == 1
+    assert '"exit_code": 0' in summary.verification_results[0]
+    assert "1 passed" in summary.verification_results[0]
+    assert summary.limitations == ["Full suite not run"]
+    assert state.active_task_start_index is None
+
+
+def test_controller_emits_ordered_lifecycle_events(tmp_path) -> None:
+    event_sink = RecordingEventSink()
+    controller, _, _, _ = _controller(
+        tmp_path,
+        [
+            _response(
+                Message(
+                    role=MessageRole.ASSISTANT,
+                    content=None,
+                    tool_calls=[_plan_call()],
+                )
+            ),
+            _response(Message(role=MessageRole.ASSISTANT, content="stopped")),
+        ],
+        event_sink=event_sink,
+    )
+
+    controller.run_task("implement")
+
+    kinds = [event["kind"] for event in event_sink.events]
+    expected = [
+        EventKind.TASK_STARTED.value,
+        EventKind.STATE_TRANSITION.value,
+        EventKind.CONTEXT_BUILT.value,
+        EventKind.MODEL_CALL_STARTED.value,
+        EventKind.MODEL_CALL_COMPLETED.value,
+        EventKind.TOOL_CALL_STARTED.value,
+        EventKind.PLAN_UPDATED.value,
+        EventKind.TOOL_CALL_COMPLETED.value,
+        EventKind.CONTEXT_BUILT.value,
+        EventKind.MODEL_CALL_STARTED.value,
+        EventKind.MODEL_CALL_COMPLETED.value,
+        EventKind.STATE_TRANSITION.value,
+        EventKind.TASK_TERMINATED.value,
+    ]
+    cursor = 0
+    for kind in kinds:
+        if cursor < len(expected) and kind == expected[cursor]:
+            cursor += 1
+    assert cursor == len(expected)
+    model_completed = next(
+        event
+        for event in event_sink.events
+        if event["kind"] == EventKind.MODEL_CALL_COMPLETED.value
+    )
+    assert isinstance(model_completed["data"]["duration_ms"], int)
+    assert model_completed["data"]["duration_ms"] >= 0
+    tool_completed = next(
+        event
+        for event in event_sink.events
+        if event["kind"] == EventKind.TOOL_CALL_COMPLETED.value
+    )
+    assert tool_completed["data"]["metadata"] == {}
+    assert tool_completed["data"]["error"] is None
+
+
+def test_keyboard_interrupt_cancels_task_and_session_remains_reusable(
+    tmp_path,
+) -> None:
+    registry = ToolRegistry()
+    registry.register(OrderedEchoTool())
+    state = SessionState.new(tmp_path)
+    provider = InterruptOnceProvider(
+        _response(Message(role=MessageRole.ASSISTANT, content="second response"))
+    )
+    controller = AgentController(
+        provider=provider,
+        runtime=ToolRuntime(registry, ToolContext.new(tmp_path)),
+        state=state,
+    )
+
+    first_report = controller.run_task("first request")
+    second_report = controller.run_task("second request")
+
+    assert first_report.stop_reason is TerminationReason.USER_CANCELLED
+    assert first_report.succeeded is False
+    assert second_report.stop_reason is TerminationReason.ASSISTANT_RESPONSE
+    assert second_report.final_text == "second response"
+    assert provider.calls == 2
+    assert len(state.task_summaries) == 2
+    assert [summary.user_request for summary in state.task_summaries] == [
+        "first request",
+        "second request",
+    ]
+    assert state.active_task_start_index is None

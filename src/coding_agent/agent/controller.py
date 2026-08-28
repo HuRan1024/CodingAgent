@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass
 
 from coding_agent.agent.state import AgentStateMachine
@@ -11,10 +12,18 @@ from coding_agent.agent.termination import (
     TerminationPolicy,
     TerminationReason,
 )
+from coding_agent.context.manager import ConversationManager
 from coding_agent.models.base import ModelProvider
 from coding_agent.models.types import AgentPhase, JsonValue, Message, MessageRole, ToolCall
+from coding_agent.observability.events import (
+    AgentEvent,
+    EventKind,
+    EventSink,
+    NullEventSink,
+    emit_safely,
+)
 from coding_agent.planning.manager import PlanManager
-from coding_agent.session import SessionState
+from coding_agent.session import SessionState, TaskSummary
 from coding_agent.tools.base import ToolError, ToolResult
 from coding_agent.tools.control import FinishRequest, FinishTaskTool, UpdatePlanTool
 from coding_agent.tools.registry import ToolRuntime
@@ -46,6 +55,8 @@ class AgentController:
         state: SessionState,
         max_iterations: int = 20,
         termination_policy: TerminationPolicy | None = None,
+        conversation_manager: ConversationManager | None = None,
+        event_sink: EventSink | None = None,
     ) -> None:
         if type(max_iterations) is not int:
             raise TypeError("max_iterations must be an integer")
@@ -57,11 +68,16 @@ class AgentController:
         self.termination_policy = termination_policy or TerminationPolicy(
             max_iterations=max_iterations
         )
+        self.conversation_manager = conversation_manager or ConversationManager()
+        self.event_sink = event_sink or NullEventSink()
         self.max_iterations = self.termination_policy.max_iterations
         self.plan_manager = PlanManager(state)
         self._register_control_tools()
         self._machine = AgentStateMachine(AgentPhase.INITIALIZING)
         self._cancel_requested = False
+        self._files_changed: list[str] = []
+        self._verification_commands: list[str] = []
+        self._verification_results: list[str] = []
 
     def _register_control_tools(self) -> None:
         for name in ("update_plan", "finish_task"):
@@ -75,23 +91,34 @@ class AgentController:
 
     def run_task(self, task: str) -> TaskReport:
         try:
-            return self._run_task(task)
+            report = self._run_task(task)
+        except KeyboardInterrupt:
+            report = self._terminate(
+                TerminationDecision.stop(TerminationReason.USER_CANCELLED)
+            )
         except Exception:
-            return self._terminate(self.termination_policy.internal_error())
+            report = self._terminate(self.termination_policy.internal_error())
+        self._finalize_task(task, report)
+        return report
 
     def _run_task(self, task: str) -> TaskReport:
         self.plan_manager.reset()
         self.termination_policy.reset()
         self.state.iteration_count = 0
         self.state.consecutive_error_count = 0
+        self.state.context_statistics = {}
         self.state.phase = AgentPhase.INITIALIZING
         self._machine = AgentStateMachine(AgentPhase.INITIALIZING)
+        self._files_changed.clear()
+        self._verification_commands.clear()
+        self._verification_results.clear()
 
-        decision = self._evaluate_limits(include_iteration_limit=True)
-        if decision.should_stop:
-            return self._terminate(decision)
-
+        self.state.active_task_start_index = len(self.state.messages)
         self.state.messages.append(Message(role=MessageRole.USER, content=task))
+        self._emit(
+            EventKind.TASK_STARTED,
+            {"task_start_index": self.state.active_task_start_index},
+        )
         self._transition(AgentPhase.PLANNING)
 
         while True:
@@ -99,18 +126,60 @@ class AgentController:
             if decision.should_stop:
                 return self._terminate(decision)
 
+            context = self.conversation_manager.build_context(self.state)
+            self._emit(EventKind.CONTEXT_BUILT, self.state.context_statistics)
+            decision = self._evaluate_limits(include_iteration_limit=True)
+            if decision.should_stop:
+                return self._terminate(decision)
+
             self.state.iteration_count += 1
+            self._emit(
+                EventKind.MODEL_CALL_STARTED,
+                {
+                    "iteration": self.state.iteration_count,
+                    "message_count": len(context),
+                },
+            )
+            model_started_at = time.monotonic()
             try:
                 response = self.provider.complete(
-                    self.state.messages,
+                    context,
                     self.runtime.schemas(),
                 )
+            except KeyboardInterrupt:
+                self._emit(
+                    EventKind.MODEL_CALL_FAILED,
+                    {
+                        "iteration": self.state.iteration_count,
+                        "error_type": "KeyboardInterrupt",
+                    },
+                )
+                raise
             except Exception as exc:
                 self.state.consecutive_error_count += 1
+                self._emit(
+                    EventKind.MODEL_CALL_FAILED,
+                    {
+                        "iteration": self.state.iteration_count,
+                        "error_type": type(exc).__name__,
+                    },
+                )
                 return self._terminate(
                     self.termination_policy.model_failure(str(exc))
                 )
 
+            self._emit(
+                EventKind.MODEL_CALL_COMPLETED,
+                {
+                    "iteration": self.state.iteration_count,
+                    "duration_ms": round(
+                        (time.monotonic() - model_started_at) * 1000
+                    ),
+                    "finish_reason": response.finish_reason,
+                    "usage": response.usage.to_dict(),
+                    "tool_call_count": len(response.message.tool_calls),
+                },
+            )
             self.state.messages.append(response.message)
             decision = self._evaluate_limits(include_iteration_limit=False)
             if decision.should_stop:
@@ -136,9 +205,37 @@ class AgentController:
                 if decision.should_stop:
                     return self._terminate(decision)
 
+                self._emit(
+                    EventKind.TOOL_CALL_STARTED,
+                    {"call_id": call.id, "tool_name": call.name},
+                )
                 result = self._execute_call(call)
+                if call.name == "update_plan" and result.success:
+                    self._emit(
+                        EventKind.PLAN_UPDATED,
+                        {
+                            "items": [
+                                item.to_dict() for item in self.state.current_plan
+                            ]
+                        },
+                    )
+                self._emit(
+                    EventKind.TOOL_CALL_COMPLETED,
+                    {
+                        "call_id": call.id,
+                        "tool_name": call.name,
+                        "success": result.success,
+                        "error": (
+                            result.error.to_dict()
+                            if result.error is not None
+                            else None
+                        ),
+                        "metadata": result.metadata,
+                    },
+                )
                 self._append_tool_result(result)
                 self.termination_policy.observe_tool_result(self.state, call, result)
+                self._record_task_evidence(call, result)
 
                 if call.name == "finish_task" and result.success:
                     request = FinishRequest.from_mapping(call.arguments)
@@ -239,7 +336,12 @@ class AgentController:
         )
 
     def _transition(self, target: AgentPhase) -> None:
+        previous = self._machine.phase
         self.state.phase = self._machine.transition_to(target)
+        self._emit(
+            EventKind.STATE_TRANSITION,
+            {"from": previous.value, "to": self.state.phase.value},
+        )
 
     def _append_tool_result(self, result: ToolResult) -> None:
         self.state.messages.append(
@@ -252,6 +354,77 @@ class AgentController:
                 ),
                 tool_call_id=result.call_id,
             )
+        )
+
+    def _record_task_evidence(self, call: ToolCall, result: ToolResult) -> None:
+        if result.success and call.name in {"write_file", "replace_text"}:
+            path = call.arguments.get("path")
+            if isinstance(path, str) and path not in self._files_changed:
+                self._files_changed.append(path)
+
+        if call.name == "run_command":
+            command = call.arguments.get("command")
+            if (
+                isinstance(command, str)
+                and command not in self._verification_commands
+            ):
+                self._verification_commands.append(command)
+            serialized = json.dumps(
+                result.to_dict(), ensure_ascii=False, sort_keys=True
+            )
+            if serialized not in self._verification_results:
+                self._verification_results.append(serialized)
+        elif call.name in {"list_directory", "read_file", "search_text"}:
+            serialized = json.dumps(
+                result.to_dict(), ensure_ascii=False, sort_keys=True
+            )
+            if serialized not in self._verification_results:
+                self._verification_results.append(serialized)
+
+    def _finalize_task(self, task: str, report: TaskReport) -> None:
+        result = (
+            report.summary
+            or report.final_text
+            or report.error
+            or f"Task ended with {report.stop_reason.value}"
+        )
+        limitations = (
+            [report.limitations]
+            if report.limitations
+            else (
+                []
+                if report.succeeded
+                else [f"Task ended with {report.stop_reason.value}"]
+            )
+        )
+        self.state.task_summaries.append(
+            TaskSummary(
+                user_request=task,
+                result=result,
+                files_changed=self._files_changed,
+                verification_commands=self._verification_commands,
+                verification_results=self._verification_results,
+                limitations=limitations,
+            )
+        )
+        self.state.active_task_start_index = None
+        self._emit(
+            EventKind.TASK_TERMINATED,
+            {
+                "reason": report.stop_reason.value,
+                "succeeded": report.succeeded,
+                "iterations": report.iterations,
+            },
+        )
+
+    def _emit(self, kind: EventKind, data: dict[str, JsonValue]) -> None:
+        emit_safely(
+            self.event_sink,
+            AgentEvent.now(
+                kind,
+                session_id=self.state.session_id,
+                data=data,
+            ),
         )
 
     @staticmethod

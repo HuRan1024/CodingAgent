@@ -1,0 +1,233 @@
+from collections.abc import Mapping
+
+from coding_agent.agent.controller import AgentController, TaskReport
+from coding_agent.agent.termination import TerminationReason
+from coding_agent.cli import InteractiveSession
+from coding_agent.context.manager import ConversationManager
+from coding_agent.models.fake import FakeModelProvider
+from coding_agent.models.types import (
+    AgentPhase,
+    JsonValue,
+    Message,
+    MessageRole,
+    ModelResponse,
+    PlanItem,
+    PlanStatus,
+    ToolCall,
+    UsageInfo,
+)
+from coding_agent.session import SessionState, TaskSummary
+from coding_agent.tools.base import ToolContext, ToolOutcome, ToolSpec
+from coding_agent.tools.registry import ToolRegistry, ToolRuntime
+
+
+class EchoTool:
+    spec = ToolSpec(
+        name="echo",
+        description="Echo a value",
+        parameters={
+            "type": "object",
+            "properties": {"value": {"type": "string"}},
+            "required": ["value"],
+            "additionalProperties": False,
+        },
+    )
+
+    def run(
+        self,
+        arguments: Mapping[str, JsonValue],
+        context: ToolContext,
+    ) -> ToolOutcome:
+        return ToolOutcome(data={"echo": arguments["value"]})
+
+
+class RecordingController:
+    def __init__(self) -> None:
+        self.tasks: list[str] = []
+
+    def run_task(self, task: str) -> TaskReport:
+        self.tasks.append(task)
+        return TaskReport(
+            stop_reason=TerminationReason.ASSISTANT_RESPONSE,
+            iterations=1,
+            final_text=f"response: {task}",
+        )
+
+
+class ScriptedInput:
+    def __init__(self, values: list[str | BaseException]) -> None:
+        self._values = iter(values)
+
+    def __call__(self, prompt: str) -> str:
+        value = next(self._values)
+        if isinstance(value, BaseException):
+            raise value
+        return value
+
+
+def _response(message: Message) -> ModelResponse:
+    return ModelResponse(
+        message=message,
+        finish_reason="tool_calls" if message.tool_calls else "stop",
+        usage=UsageInfo(),
+    )
+
+
+def _plan_call() -> ToolCall:
+    return ToolCall(
+        id="plan-1",
+        name="update_plan",
+        arguments={
+            "items": [
+                {
+                    "id": "inspect",
+                    "description": "Inspect the requested behavior",
+                    "status": "in_progress",
+                    "verification": "Review the observation",
+                }
+            ]
+        },
+    )
+
+
+def test_interactive_session_reuses_core_state_with_summary_only_context(
+    tmp_path,
+) -> None:
+    raw_observation = "raw-first-task-observation-should-not-be-replayed"
+    provider = FakeModelProvider(
+        [
+            _response(
+                Message(
+                    role=MessageRole.ASSISTANT,
+                    content=None,
+                    tool_calls=[_plan_call()],
+                )
+            ),
+            _response(
+                Message(
+                    role=MessageRole.ASSISTANT,
+                    content=None,
+                    tool_calls=[
+                        ToolCall(
+                            id="echo-1",
+                            name="echo",
+                            arguments={"value": raw_observation},
+                        )
+                    ],
+                )
+            ),
+            _response(Message(role=MessageRole.ASSISTANT, content="first result")),
+            _response(Message(role=MessageRole.ASSISTANT, content="second result")),
+        ]
+    )
+    registry = ToolRegistry()
+    registry.register(EchoTool())
+    state = SessionState.new(tmp_path)
+    controller = AgentController(
+        provider=provider,
+        runtime=ToolRuntime(registry, ToolContext.new(tmp_path)),
+        state=state,
+        conversation_manager=ConversationManager(max_context_chars=5_000),
+    )
+    session = InteractiveSession(
+        controller=controller,
+        state=state,
+        input_fn=lambda _: "/exit",
+        output_fn=lambda _: None,
+    )
+
+    first = session.run_task("first request")
+    second = session.run_task("second request")
+
+    assert first.final_text == "first result"
+    assert second.final_text == "second result"
+    second_context = provider.requests[3].messages
+    context_text = "\n".join(message.content or "" for message in second_context)
+    assert "first result" in context_text
+    assert raw_observation not in context_text
+    assert len(state.task_summaries) == 2
+
+
+def test_help_clear_and_exit_commands_reset_only_session_contents(tmp_path) -> None:
+    state = SessionState.new(tmp_path)
+    state.messages.append(Message(role=MessageRole.USER, content="old task"))
+    state.task_summaries.append(TaskSummary(user_request="old task", result="done"))
+    state.current_plan.append(
+        PlanItem(
+            id="old",
+            description="Old step",
+            status=PlanStatus.BLOCKED,
+            verification="None",
+        )
+    )
+    state.phase = AgentPhase.FAILED
+    state.iteration_count = 3
+    state.consecutive_error_count = 2
+    state.context_statistics = {"estimated_chars": 100}
+    state.active_task_start_index = 0
+    original_id = state.session_id
+    original_root = state.workspace_root
+    output: list[str] = []
+    session = InteractiveSession(
+        controller=RecordingController(),
+        state=state,
+        input_fn=lambda _: "/exit",
+        output_fn=output.append,
+    )
+
+    assert session.handle_command("/help") is True
+    assert "/help" in "\n".join(output)
+    assert "/clear" in "\n".join(output)
+    assert "/exit" in "\n".join(output)
+    assert session.handle_command("/clear") is True
+    assert state.session_id == original_id
+    assert state.workspace_root == original_root
+    assert state.messages == []
+    assert state.task_summaries == []
+    assert state.current_plan == []
+    assert state.iteration_count == 0
+    assert state.consecutive_error_count == 0
+    assert state.context_statistics == {}
+    assert state.active_task_start_index is None
+    assert session.handle_command("/exit") is False
+
+
+def test_blank_input_does_not_call_controller(tmp_path) -> None:
+    controller = RecordingController()
+    session = InteractiveSession(
+        controller=controller,
+        state=SessionState.new(tmp_path),
+        input_fn=ScriptedInput(["   ", "/exit"]),
+        output_fn=lambda _: None,
+    )
+
+    assert session.run() == 0
+    assert controller.tasks == []
+
+
+def test_eof_exits_successfully_without_creating_a_task(tmp_path) -> None:
+    controller = RecordingController()
+    session = InteractiveSession(
+        controller=controller,
+        state=SessionState.new(tmp_path),
+        input_fn=ScriptedInput([EOFError()]),
+        output_fn=lambda _: None,
+    )
+
+    assert session.run() == 0
+    assert controller.tasks == []
+
+
+def test_input_keyboard_interrupt_cancels_input_and_continues(tmp_path) -> None:
+    controller = RecordingController()
+    output: list[str] = []
+    session = InteractiveSession(
+        controller=controller,
+        state=SessionState.new(tmp_path),
+        input_fn=ScriptedInput([KeyboardInterrupt(), "/exit"]),
+        output_fn=output.append,
+    )
+
+    assert session.run() == 0
+    assert controller.tasks == []
+    assert any("cancel" in line.lower() for line in output)

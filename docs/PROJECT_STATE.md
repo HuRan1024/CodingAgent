@@ -11,13 +11,13 @@
 
 ## 当前里程碑
 
-第四阶段“规划状态机与可靠终止”已经完成实现并通过最终轻量验证。项目现已具备原子计划更新、显式阶段转换、`update_plan`、`finish_task`、实际验证证据检查，以及成功、取消、轮数、总超时、连续错误、重复动作、上下文耗尽、模型失败和内部错误等终止判断。当前产物仍是 Python 核心库：活动上下文管理、持续 CLI 和事件日志尚未实现。
+Task 6“上下文管理、持续 CLI 与事件日志”已经完成实现；Task 7 已完成单一隔离演示基线、真实成功与失败恢复闭环、连续双任务、真实 CLI 凭据泄漏检查、完整集成目录和全量离线覆盖率验证。项目现已具备类型化任务摘要、确定性字符预算上下文、完整工具协议分组、上下文耗尽终止、脱敏结构化事件、Provider 重试事件、连续进程内 InteractiveSession、基础会话命令及 Ctrl+C/EOF 处理。Task 7 仍需补充确定性的完整 FakeModel 失败恢复序列和需求追踪自动检查；退出后会话恢复、持久事件日志和精确 tokenizer 仍不在当前实现中。
 
 ## 当前仓库状态
 
 - 主要分支：`main`
 - 远程跟踪：`origin/main`
-- 当前交付基线：Task 5 规划执行验证状态机、可靠终止、控制工具、单元/定向集成测试及同步文档；
+- 当前交付基线：Task 6 受限上下文、持续 CLI、结构化事件及 Task 7 单一隔离演示基线、真实 DeepSeek/CLI 闭环测试和同步文档；
 - 提交哈希、工作区清洁度和远程同步状态属于易变运行信息，交接时分别以 `git log -1` 和 `git status --short --branch` 的实时结果为准，本文不复制可能在提交或 push 后立即失效的值。
 
 ## 已确认的关键决定
@@ -67,13 +67,21 @@
 - 已实现 `TerminationPolicy`，只有非空已完成计划、非空完成说明和 Controller 实际观察到的成功命令或只读检查同时存在时才接受成功；
 - 已将规划、执行、验证状态机接入 AgentController；无计划执行和无证据完成均结构化拒绝，普通 assistant 文本保持非成功，成功报告携带摘要、验证和限制；
 - 已实现用户取消、最大轮数、总超时、连续错误、重复动作、上下文耗尽、模型失败、内部错误和 assistant_response 等终止原因，其中内部错误使用固定脱敏消息。
+- 已实现严格可序列化 `TaskSummary` 和 `active_task_start_index`；Controller 对成功、普通文本、取消、模型失败和内部错误统一生成一次任务摘要，并保留完整进程内消息历史；
+- 已实现 `ConversationManager`，默认使用 60,000 字符预算、75% 目标占用和 8,000 字符 tool 消息上限；系统约束、当前任务、计划与近期错误为强制内容，assistant 工具调用及对应 tool 结果原子选择，截断只修改请求副本；
+- 已实现 `EventKind`、`AgentEvent`、EventSink Protocol、Null/Recording/Console sink 和 `emit_safely`；事件外发前递归脱敏凭据字段及显式敏感值，同时保留 usage；
+- 已为 DeepSeekProvider 增加可选 EventSink，只在实际执行可恢复重试前发送不含请求正文或凭据的 `model_retry`；
+- 已将上下文构造、耗尽检查、模型/工具/计划/阶段事件、工具观察证据、任务摘要和 KeyboardInterrupt 取消接入 AgentController；同一 Controller 可在取消后继续下一任务；
+- 已实现 `InteractiveSession` 和 `coding-agent` 脚本入口，支持同一进程连续任务、`/help`、`/clear`、`/exit`、空输入、EOF 和输入阶段 Ctrl+C；CLI 不自动加载 `.env`。
+- 已创建唯一的 `tests/fixtures/demo_projects/happy_path` 黄金基线，以用户名规范化缺陷稳定产生三个失败测试；`prepare_demo_project()` 只复制到不存在的新目录、过滤缓存且拒绝覆盖，真实运行现场保存在已忽略的 `tests/.demo_runs/`；
+- 已添加需显式选择的真实 Agent/CLI 端到端测试，覆盖规划执行验证成功、先失败后修正、同一会话连续双任务、正式 CLI 入口和实际 API Key 不出现在 stdout/stderr。
 
-## 尚未开始
+## 尚未完成
 
-- 活动上下文管理和结构化事件日志；
-- CLI 与持续交互会话；
-- 上下文、CLI 等后续单元测试，以及端到端测试；
-- 演示项目、视频和最终 `README.txt`。
+- 首次验证失败后由 Agent 修改并再次验证成功的完整 FakeModel 集成场景；
+- 需求追踪自动检查；
+- 精确 token 估算、持久事件日志和退出后会话恢复；
+- 演示视频和最终 `README.txt`。
 
 ## 最近验证
 
@@ -122,10 +130,27 @@
 - Task 5 最终 WSL compileall：`.venv/bin/python -m compileall -q src/coding_agent tests/unit/test_plan_manager.py tests/unit/test_termination.py tests/integration/test_agent_loop.py` 退出码为 0，无错误输出。
 - Task 5 `git diff --check` 退出码为 0，仅有本机 Git 的 LF 转 CRLF 提示；强 Key 模式对已跟踪文件无命中。本地 `.env` 存在但由 `.gitignore` 忽略且未读取，`__pycache__`、`.pyc` 和 egg-info 为已忽略生成物，Git 状态没有意外生成文件。
 - 经用户授权扩展并运行 Task 5 真实 DeepSeek 契约测试：新增工具结果第二轮回传、`update_plan` 嵌套参数和 `finish_task` 完整参数三个场景；WSL Python 3.11.16 结果为 `5 passed in 32.60s`，Windows Python 3.11.9 交叉验证结果为 `5 passed in 22.60s`，两次退出码均为 0。首次 WSL 尝试因旧代理环境无法完成 TLS 握手而中断，用户切换代理后连通性探测和测试均恢复；测试及日志未输出 API Key。
+- Task 6 TaskSummary TDD RED：类型测试首次因 `TaskSummary` 不存在而收集失败；实现严格类型和活动任务边界后，类型、计划和终止联合结果为 `78 passed in 1.10s`。
+- Task 6 ConversationManager TDD RED：新测试首次因 `coding_agent.context` 不存在而收集失败；实现优先级、交互组、截断和耗尽统计后，Context/类型联合结果为 `39 passed in 0.74s`，Ruff 通过。
+- Task 6 事件 TDD RED：新测试首次因 `coding_agent.observability` 不存在而收集失败；实现事件和 sink 后为 `10 passed in 0.52s`。Ruff 首次指出 `UP017`，确认根因为 UTC 常量写法并改用 `datetime.UTC`，随后 `10 passed in 0.46s` 且 Ruff 通过。
+- Task 6 Provider 重试事件 TDD RED：新增两个节点先得到 `2 failed, 9 passed`，原因为构造函数尚不接受 `event_sink`；实现后 Provider/配置联合结果为 `21 passed in 0.61s`，Ruff 通过。
+- Task 6 Controller TDD RED：四个新节点先得到三个明确失败，第四个因未捕获 KeyboardInterrupt 中断，分别证明缺少上下文依赖、摘要、事件和取消映射；实现后为 `4 passed in 0.68s`。当前受影响 Controller、上下文、事件、终止、Provider 和类型回归为 `102 passed in 1.66s`，Ruff 通过。
+- Task 6 CLI TDD RED：`tests/integration/test_cli_session.py` 首次因 `coding_agent.cli` 不存在而收集失败；实现后为 `5 passed in 0.82s`，`python -m coding_agent.cli --help` 退出码为 0 且无需 API Key，CLI Ruff 通过。
+- Task 6 事件字段增强 RED：Controller 事件测试先因缺少 `duration_ms` 失败；补齐模型耗时、工具 metadata 和结构化错误后，事件及模型失败摘要两个节点为 `2 passed in 0.62s`，Ruff 通过。
+- Task 6 最终 WSL 针对性测试：`.venv/bin/python -m pytest -q tests/unit/test_types.py tests/unit/test_context_manager.py tests/unit/test_events.py tests/unit/test_deepseek_provider.py tests/unit/test_plan_manager.py tests/unit/test_termination.py tests/unit/test_tool_registry.py tests/integration/test_cli_session.py` 加 7 个明确 Controller 节点，最终复跑退出码为 0，结果为 `142 passed in 1.93s`。
+- Task 6 最终 Ruff 对受影响源码、单元测试、Controller 和 CLI 集成测试退出码为 0，结果为 `All checks passed!`；compileall 退出码为 0且无错误输出；`git diff --check` 退出码为 0，只有本机 Git 的 LF 转 CRLF 提示。
+- Task 6 提交前审计：强凭据模式扫描无命中；本地 `.env` 仍由 `.gitignore:81` 忽略且未读取；`.pytest_cache`、`.ruff_cache`、`__pycache__`、`.pyc` 和 egg-info 均为已忽略生成物；Git 状态只包含 Task 6 预期源码、测试、设计/计划和文档文件。
+- Task 7 演示项目 TDD RED：`tests/unit/test_demo_projects.py` 首次在收集阶段因 `tests.support` 不存在而失败；实现黄金基线和复制辅助函数后，最终为 `4 passed in 9.88s`。测试确认项目目录只有经用户批准的 `happy_path`、黄金基线初始为 `3 failed`、副本可修改而不影响基线、已有目标不会被覆盖。
+- 经用户授权使用 `deepseek-v4-flash` 和真实 API 依次运行成功闭环、失败恢复、连续双任务、CLI 入口及日志泄漏四个节点，结果均为 `1 passed`，耗时分别为 86.80 秒、59.18 秒、38.68 秒和 121.14 秒。运行副本与 Controller/CLI 证据分别保留在五个已忽略的 `tests/.demo_runs/` 目录中。
+- 失败恢复首次尝试在 80.44 秒后因断言未观察到非零退出码而失败：模型运行了带尾部 `echo` 的复合命令，Shell 最终退出码被覆盖为 0，但输出明确包含三个失败。固定任务提示随后要求命令严格等于 `python -m pytest scenario_tests.py -q`，复跑真实观察到退出码 1 和 0 并正式成功；首次现场保留用于诊断。
+- 完整集成目录：`.venv/bin/python -m pytest -q tests/integration` 退出码为 0，结果为 `18 passed in 0.95s`。
+- 全量离线覆盖率：`.venv/bin/python -m pytest -q --cov=src/coding_agent --cov-report=term-missing` 首轮因黄金基线中的 compileall 缓存影响目录精确断言得到 `1 failed, 190 passed, 9 deselected`；清理两个可再生成缓存并让目录测试忽略缓存后，复跑退出码为 0，结果为 `191 passed, 9 deselected in 13.76s`，总覆盖率 90%。
+- Task 7 最终静态验证：`.venv/bin/ruff check src/coding_agent tests` 退出码为 0，结果为 `All checks passed!`；对源码、演示辅助函数、单元和真实 E2E 测试运行 compileall，退出码为 0且无错误输出；`git diff --check` 退出码为 0，仅有本机 LF 转 CRLF 提示。
+- Task 7 凭据与产物审计：边界感知的 Key/Bearer 模式扫描无命中；通过本地 `.env` 只把实际 `DEEPSEEK_API_KEY` 与全部未忽略仓库文件进行字节比较，结果为 `ACTUAL_KEY_MATCH_COUNT=0`，未输出 Key；`.env` 和 `tests/.demo_runs/` 均由 `.gitignore` 覆盖且没有被跟踪。黄金演示基线不含缓存；其他 `__pycache__`、`.pytest_cache`、`.ruff_cache`、`.pyc` 和 egg-info 均为已忽略的测试、编译或 editable-install 产物。
 
 ## 尚未运行的较重测试
 
-经用户授权已在早期阶段运行过当时的完整 `tests/integration/test_agent_loop.py` 并安装 OpenAI 客户端依赖；本阶段运行当前文件中的 9 个明确 Task 5/回归节点，并在 WSL 和 Windows 分别运行扩展后的五个真实 DeepSeek API 契约测试。没有重新运行完整集成文件，也没有运行全量集成目录、端到端或全量覆盖率测试；本阶段未安装依赖，两轮成功契约测试各包含六次短模型请求，另一次因旧代理环境中断的 WSL 尝试可能产生额外请求和少量 API 费用。
+本阶段已运行完整 `tests/integration`、默认排除 contract 的全量 pytest/覆盖率，以及四个真实 DeepSeek Agent/CLI 端到端节点。没有重新运行 Task 4/5 的五个底层 DeepSeek 协议契约节点，没有安装或升级依赖，也没有把全部 contract 测试与离线套件合并为一次命令；这些未运行项不影响本阶段端到端结论，后续重复执行仍需重新授权并产生 API 费用。
 
 ## 已知风险
 
@@ -137,8 +162,10 @@
 - Bash 子进程不是完整沙箱，必须准确说明安全边界；
 - CommandPolicy 只识别明确危险模式，未识别 Shell 命令理论上仍可访问工作区外资源；
 - 当前验证证据按工具类型和结构化结果识别，并不解析任意命令语义；退出码为 0 只能证明该命令成功执行，不能单独证明任务逻辑正确；
-- 用户取消在模型调用和工具边界检查，当前同步 Provider 调用期间不能抢占正在进行的网络请求；
-- 上下文估算不是厂商精确 token 计算；
+- Bash 返回整个 Shell 字符串的最终退出码；若模型在失败测试后追加 `; echo ...` 等成功命令，可能掩盖前序失败。本次恢复场景通过固定单一验证命令规避，通用的复合命令退出码保护仍待设计；
+- Controller 能把 KeyboardInterrupt 映射为用户取消，但同步 Provider 调用期间能否立即抢占正在进行的网络请求仍取决于 Python 和底层 SDK；
+- 上下文估算使用字符数，不是厂商精确 token 计算；强制内容超限时会可靠终止而不是继续调用模型；
+- 完整消息、任务摘要和结构化事件只保存在当前进程内，退出后不能恢复，ConsoleEventSink 也不提供持久日志；
 - 视频演示存在模型输出波动，需要提前固定简短场景并演练。
 
 ## 未决事项
@@ -148,7 +175,7 @@
 
 ## 下一项具体任务
 
-按 `docs/ROADMAP.md` Task 6 实现活动上下文管理、持续 CLI 与结构化事件日志，并保持完整集成测试、commit 和 push 分别审批。
+按 `docs/ROADMAP.md` Task 7 补充失败后恢复的完整 FakeModel 场景和需求追踪自动测试，再准备稳定的两分钟演示脚本。commit 和 push 仍需分别获得明确授权。
 
 ## 更新规则
 

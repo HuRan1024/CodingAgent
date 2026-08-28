@@ -1,0 +1,18 @@
+{
+  "id": "happy_path",
+  "title": "用户名规范化",
+  "task_prompt": "修复用户名规范化功能。先阅读 README.md 和 scenario_tests.py，不要修改测试，并运行项目测试验证结果。",
+  "test_command": "python -m pytest scenario_tests.py -q",
+  "expected_initial_exit_code": 1,
+  "expected_initial_failures": 3,
+  "mutable_paths": [
+    "src/demo_app.py"
+  ],
+  "protected_paths": [
+    "README.md",
+    "SCENARIO.md",
+    "pyproject.toml",
+    "scenario.json",
+    "scenario_tests.py"
+  ]
+}
