@@ -27,7 +27,7 @@ CODING_AGENT_MAX_ITERATIONS=20
 CODING_AGENT_COMMAND_TIMEOUT=30
 ```
 
-只有 `DEEPSEEK_API_KEY` 必需；空白可选值回落到上述默认值，非法数值在 Agent 循环启动前报错。真实 API Key 只能存在于进程环境或未入库本地配置。`.env.example` 只能包含变量名、空 Key 和非敏感默认值。开发、测试、异常报告、终端截图和视频均不得泄露凭据；若凭据曾被提交，必须立即作废更换，而不是只删除文件。
+只有 `DEEPSEEK_API_KEY` 必需；空白可选值回落到上述默认值，非法数值在 Agent 循环启动前报错。CLI 根据源码位置读取 CodingAgent 项目根目录的 `.env`，只接收上述五个字段，随后以进程环境中的同名值覆盖文件值；加载结果直接传给 `AgentConfig`，不修改全局 `os.environ`。真实 API Key 只能存在于进程环境或未入库本地配置。`.env.example` 只能包含变量名、空 Key 和非敏感默认值。开发、测试、异常报告、终端截图和视频均不得泄露凭据；若凭据曾被提交，必须立即作废更换，而不是只删除文件。
 
 ## 3. 开发方法
 

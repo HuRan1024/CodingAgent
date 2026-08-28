@@ -115,6 +115,8 @@ Task 5 单元测试覆盖阶段非法转换、计划快照原子性、ID 唯一�
 
 Task 6 单元测试覆盖 TaskSummary 严格序列化、当前任务边界、上下文优先级、确定性选择、工具协议分组、头尾截断、强制内容耗尽、事件递归脱敏、sink 失败隔离和 Provider 重试事件。Controller 与 CLI 集成节点覆盖历史摘要替代旧原始任务、成功/模型失败摘要、生命周期事件、KeyboardInterrupt 后复用会话、连续两个任务、基础命令、空输入、EOF 和输入阶段 Ctrl+C。
 
+项目根 `.env` 加载测试覆盖认可字段过滤、进程环境优先、不修改调用方映射、成对引号规范化，以及从其他当前目录且不传 workspace 启动时仍使用 CodingAgent 根配置并把当前目录作为工作区。
+
 2026 年 8 月 28 日经用户授权，`tests/contract/test_live_agent_e2e.py` 使用 WSL Python 3.11.16、`deepseek-v4-flash` 和真实 API 依次通过成功闭环、失败恢复、连续双任务及 CLI/日志泄漏四个节点，耗时分别为 86.80 秒、59.18 秒、38.68 秒和 121.14 秒。失败恢复首次尝试揭示复合 Shell 命令的尾部 `echo` 会掩盖 pytest 退出码，测试随后把验证命令约束为精确的单一命令并观察到退出码 1 和 0；首次现场也保留用于诊断。完整 `tests/integration` 为 `18 passed in 0.95s`；默认排除 contract 的全量覆盖率为 `191 passed, 9 deselected in 13.76s`，总覆盖率 90%。
 
 ## 5. 轻量与较重测试

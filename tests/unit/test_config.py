@@ -1,5 +1,8 @@
+from pathlib import Path
+
 import pytest
 
+import coding_agent.config as config_module
 from coding_agent.config import AgentConfig, ConfigurationError
 
 
@@ -109,3 +112,56 @@ def test_config_repr_does_not_disclose_api_key(monkeypatch: pytest.MonkeyPatch) 
     config = AgentConfig.from_env()
 
     assert "never-show-this-secret" not in repr(config)
+
+
+def test_project_env_loads_known_values_without_overriding_process_environment(
+    tmp_path: Path,
+) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "\n".join(
+            (
+                "DEEPSEEK_API_KEY=file-key",
+                "DEEPSEEK_MODEL=file-model",
+                "CODING_AGENT_MAX_ITERATIONS=9",
+                "UNRELATED_SECRET=must-not-load",
+            )
+        ),
+        encoding="utf-8",
+    )
+    process_environment = {
+        "DEEPSEEK_MODEL": "process-model",
+        "CODING_AGENT_COMMAND_TIMEOUT": "7.5",
+        "PATH": "process-path",
+    }
+
+    loaded = config_module.load_project_environment(
+        environ=process_environment,
+        env_file=env_file,
+    )
+
+    assert loaded == {
+        "DEEPSEEK_API_KEY": "file-key",
+        "DEEPSEEK_MODEL": "process-model",
+        "CODING_AGENT_MAX_ITERATIONS": "9",
+        "CODING_AGENT_COMMAND_TIMEOUT": "7.5",
+    }
+    assert process_environment == {
+        "DEEPSEEK_MODEL": "process-model",
+        "CODING_AGENT_COMMAND_TIMEOUT": "7.5",
+        "PATH": "process-path",
+    }
+
+
+def test_project_env_removes_matching_value_quotes(tmp_path: Path) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        'DEEPSEEK_API_KEY="double-quoted-key"\n'
+        "DEEPSEEK_MODEL='single-quoted-model'\n",
+        encoding="utf-8",
+    )
+
+    loaded = config_module.load_project_environment(environ={}, env_file=env_file)
+
+    assert loaded["DEEPSEEK_API_KEY"] == "double-quoted-key"
+    assert loaded["DEEPSEEK_MODEL"] == "single-quoted-model"

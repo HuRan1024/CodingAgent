@@ -40,24 +40,27 @@ uv pip install --python .venv/bin/python --editable=.[dev]
 
 | 环境变量 | 必需 | 默认值 | 用途 |
 |---|---|---|---|
-| `DEEPSEEK_API_KEY` | 是 | 无 | DeepSeek 认证，只从进程环境读取且不会进入配置对象的 `repr` |
+| `DEEPSEEK_API_KEY` | 是 | 无 | DeepSeek 认证，可由进程环境或项目根目录 `.env` 提供，且不会进入配置对象的 `repr` |
 | `DEEPSEEK_BASE_URL` | 否 | `https://api.deepseek.com` | OpenAI 兼容 Chat Completions 地址 |
 | `DEEPSEEK_MODEL` | 否 | `deepseek-v4-flash` | 模型名 |
 | `CODING_AGENT_MAX_ITERATIONS` | 否 | `20` | 单任务最大模型轮数 |
 | `CODING_AGENT_COMMAND_TIMEOUT` | 否 | `30` | Bash 命令超时秒数 |
 
-可复制 `.env.example` 查看变量名和非敏感默认值，但项目不会自动读取 `.env` 文件。用户需要先把变量导出到当前进程环境，再启动 CLI；工作区是可选的位置参数，默认值为当前目录：
+CLI 启动时会根据已安装的 `coding_agent` 源码位置定位 CodingAgent 项目根目录，并自动读取该目录中的 `.env`。只读取上表五个配置字段，已有进程环境变量优先；文件值不会写回全局 `os.environ`。因此可以从目标项目目录启动而不传工作区参数，此时当前目录就是 Agent 工作区：
 
 ```bash
-export DEEPSEEK_API_KEY="your-api-key"
-coding-agent /path/to/project
+cd /path/to/target-project
+/path/to/CodingAgent/.venv/bin/python -m coding_agent.cli
 ```
 
-也可在未安装脚本入口时从仓库运行：
+也可以显式传入工作区，或在已安装脚本入口后直接运行：
 
 ```bash
 .venv/bin/python -m coding_agent.cli /path/to/project
+coding-agent /path/to/project
 ```
+
+`.env` 支持空行、整行注释、普通 `KEY=VALUE` 以及成对单引号或双引号；不执行变量插值或 Shell 语法。若项目根目录没有 `.env`，CLI 仍可使用已经导出的环境变量。真实 `.env` 必须保持未入库。
 
 交互命令：`/help` 显示帮助，`/clear` 清空进程内消息、摘要、计划和计数但不回滚工作区文件，`/exit` 或 EOF 正常退出。输入阶段 Ctrl+C 取消本次输入并继续；同步模型调用期间能否立即中断仍取决于 Python 和底层 SDK。
 

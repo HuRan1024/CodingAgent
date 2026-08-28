@@ -8,7 +8,11 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from coding_agent.agent.controller import AgentController, TaskReport
-from coding_agent.config import AgentConfig, ConfigurationError
+from coding_agent.config import (
+    AgentConfig,
+    ConfigurationError,
+    load_project_environment,
+)
 from coding_agent.context.manager import ConversationManager
 from coding_agent.models.deepseek import DeepSeekProvider
 from coding_agent.models.types import AgentPhase
@@ -125,7 +129,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error(f"workspace is not an existing directory: {workspace_root}")
 
     try:
-        config = AgentConfig.from_env()
+        config = AgentConfig.from_env(load_project_environment())
     except ConfigurationError as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 2

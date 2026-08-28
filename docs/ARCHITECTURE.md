@@ -214,7 +214,7 @@ Controller 收到普通文本且没有工具调用时，以 `assistant_response`
 
 ## 8. 错误和恢复
 
-- 配置错误：`AgentConfig.from_env()` 在启动阶段拒绝缺失 API Key、非正数轮数或非法超时，不进入 Agent 循环；配置对象的调试表示不包含 Key。
+- 配置错误：CLI 从 CodingAgent 项目根目录 `.env` 读取认可字段，并以进程环境同名值覆盖；该隔离映射不写回 `os.environ`。`AgentConfig.from_env()` 在启动阶段拒绝缺失 API Key、非正数轮数或非法超时，不进入 Agent 循环；配置对象的调试表示不包含 Key。
 - 可恢复 API 错误：连接、超时、限流和服务端错误在 Provider 内最多调用三次，等待间隔依次为 0.5 秒、1 秒；认证及其他客户端错误不盲目重试。
 - 非法模型输出：Provider 返回不可重试的 `invalid_response`，不执行工具；Controller 层的结构化反馈与重新生成留到后续错误恢复阶段实现。
 - 权限或路径错误：拒绝执行，不允许模型绕过策略。

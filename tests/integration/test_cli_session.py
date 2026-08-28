@@ -1,5 +1,10 @@
 from collections.abc import Mapping
+from pathlib import Path
 
+import pytest
+
+import coding_agent.cli as cli_module
+import coding_agent.config as config_module
 from coding_agent.agent.controller import AgentController, TaskReport
 from coding_agent.agent.termination import TerminationReason
 from coding_agent.cli import InteractiveSession
@@ -231,3 +236,52 @@ def test_input_keyboard_interrupt_cancels_input_and_continues(tmp_path) -> None:
     assert session.run() == 0
     assert controller.tasks == []
     assert any("cancel" in line.lower() for line in output)
+
+
+def test_main_without_workspace_uses_current_directory_and_project_env(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = tmp_path / "target-project"
+    workspace.mkdir()
+    agent_root = tmp_path / "coding-agent"
+    agent_root.mkdir()
+    env_file = agent_root / ".env"
+    env_file.write_text(
+        "DEEPSEEK_API_KEY=project-file-key\nDEEPSEEK_MODEL=file-model\n",
+        encoding="utf-8",
+    )
+    for name in (
+        "DEEPSEEK_API_KEY",
+        "DEEPSEEK_BASE_URL",
+        "DEEPSEEK_MODEL",
+        "CODING_AGENT_MAX_ITERATIONS",
+        "CODING_AGENT_COMMAND_TIMEOUT",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(config_module, "PROJECT_ENV_FILE", env_file)
+    monkeypatch.chdir(workspace)
+    observed: dict[str, object] = {}
+
+    def provider_from_config(config, *, event_sink):
+        observed["config"] = config
+        return FakeModelProvider([])
+
+    def run_without_input(session: InteractiveSession) -> int:
+        observed["workspace"] = session.state.workspace_root
+        return 0
+
+    monkeypatch.setattr(
+        cli_module.DeepSeekProvider,
+        "from_config",
+        staticmethod(provider_from_config),
+    )
+    monkeypatch.setattr(cli_module.InteractiveSession, "run", run_without_input)
+
+    exit_code = cli_module.main([])
+
+    assert exit_code == 0
+    assert observed["workspace"] == str(workspace.resolve())
+    config = observed["config"]
+    assert config.api_key == "project-file-key"
+    assert config.model == "file-model"

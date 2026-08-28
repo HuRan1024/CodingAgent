@@ -72,7 +72,7 @@ Task 6“上下文管理、持续 CLI 与事件日志”已经完成实现；Tas
 - 已实现 `EventKind`、`AgentEvent`、EventSink Protocol、Null/Recording/Console sink 和 `emit_safely`；事件外发前递归脱敏凭据字段及显式敏感值，同时保留 usage；
 - 已为 DeepSeekProvider 增加可选 EventSink，只在实际执行可恢复重试前发送不含请求正文或凭据的 `model_retry`；
 - 已将上下文构造、耗尽检查、模型/工具/计划/阶段事件、工具观察证据、任务摘要和 KeyboardInterrupt 取消接入 AgentController；同一 Controller 可在取消后继续下一任务；
-- 已实现 `InteractiveSession` 和 `coding-agent` 脚本入口，支持同一进程连续任务、`/help`、`/clear`、`/exit`、空输入、EOF 和输入阶段 Ctrl+C；CLI 不自动加载 `.env`。
+- 已实现 `InteractiveSession` 和 `coding-agent` 脚本入口，支持同一进程连续任务、`/help`、`/clear`、`/exit`、空输入、EOF 和输入阶段 Ctrl+C；CLI 根据源码位置自动读取 CodingAgent 项目根目录 `.env`，进程环境优先且不污染全局环境。
 - 已创建唯一的 `tests/fixtures/demo_projects/happy_path` 黄金基线，以用户名规范化缺陷稳定产生三个失败测试；`prepare_demo_project()` 只复制到不存在的新目录、过滤缓存且拒绝覆盖，真实运行现场保存在已忽略的 `tests/.demo_runs/`；
 - 已添加需显式选择的真实 Agent/CLI 端到端测试，覆盖规划执行验证成功、先失败后修正、同一会话连续双任务、正式 CLI 入口和实际 API Key 不出现在 stdout/stderr。
 
@@ -147,6 +147,8 @@ Task 6“上下文管理、持续 CLI 与事件日志”已经完成实现；Tas
 - 全量离线覆盖率：`.venv/bin/python -m pytest -q --cov=src/coding_agent --cov-report=term-missing` 首轮因黄金基线中的 compileall 缓存影响目录精确断言得到 `1 failed, 190 passed, 9 deselected`；清理两个可再生成缓存并让目录测试忽略缓存后，复跑退出码为 0，结果为 `191 passed, 9 deselected in 13.76s`，总覆盖率 90%。
 - Task 7 最终静态验证：`.venv/bin/ruff check src/coding_agent tests` 退出码为 0，结果为 `All checks passed!`；对源码、演示辅助函数、单元和真实 E2E 测试运行 compileall，退出码为 0且无错误输出；`git diff --check` 退出码为 0，仅有本机 LF 转 CRLF 提示。
 - Task 7 凭据与产物审计：边界感知的 Key/Bearer 模式扫描无命中；通过本地 `.env` 只把实际 `DEEPSEEK_API_KEY` 与全部未忽略仓库文件进行字节比较，结果为 `ACTUAL_KEY_MATCH_COUNT=0`，未输出 Key；`.env` 和 `tests/.demo_runs/` 均由 `.gitignore` 覆盖且没有被跟踪。黄金演示基线不含缓存；其他 `__pycache__`、`.pytest_cache`、`.ruff_cache`、`.pyc` 和 egg-info 均为已忽略的测试、编译或 editable-install 产物。
+- `.env` 自动加载快速 TDD：核心测试先因缺少 `load_project_environment` 得到 `1 failed`，实现认可字段过滤和环境优先级后为 `1 passed`；CLI 测试随后以配置错误退出码 2 证明入口尚未接线，接入后核心与 CLI 两个节点为 `2 passed`；引号兼容测试先观察到原始引号残留，最小规范化后配置及 CLI 联合结果为 `18 passed in 0.99s`。
+- `.env` 自动加载最终快速验证：从 WSL `/tmp` 目录直接运行仓库 `.venv` 中的 `python -m coding_agent.cli`，未传 workspace、未使用 `uv --env-file`，CLI 成功初始化并在 EOF 后以退出码 0 结束，全程未调用 API；配置与 CLI 联合复跑为 `18 passed in 1.10s`，受影响文件 Ruff 结果为 `All checks passed!`。
 
 ## 尚未运行的较重测试
 
