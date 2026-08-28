@@ -69,6 +69,43 @@ class BrokenTool(RejectedTool):
         raise RuntimeError("sensitive implementation detail")
 
 
+class NestedRecordingTool(RecordingTool):
+    spec = ToolSpec(
+        name="nested",
+        description="Exercise nested argument validation",
+        parameters={
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "status": {
+                                "type": "string",
+                                "enum": ["pending", "in_progress"],
+                            }
+                        },
+                        "required": ["status"],
+                        "additionalProperties": False,
+                    },
+                }
+            },
+            "required": ["items"],
+            "additionalProperties": False,
+        },
+    )
+
+    def run(
+        self,
+        arguments: Mapping[str, JsonValue],
+        context: ToolContext,
+    ) -> ToolOutcome:
+        self.calls.append(dict(arguments))
+        return ToolOutcome(data={"items": arguments["items"]})
+
+
 def _runtime(tmp_path, *tools) -> ToolRuntime:
     registry = ToolRegistry()
     for tool in tools:
@@ -186,3 +223,39 @@ def test_runtime_hides_unexpected_exception_details(tmp_path) -> None:
     assert result.error.type == "internal_tool_error"
     assert "sensitive" not in result.error.message
     assert result.error.details == {}
+
+
+def test_runtime_accepts_valid_nested_array_arguments(tmp_path) -> None:
+    tool = NestedRecordingTool()
+    arguments = {"items": [{"status": "pending"}]}
+
+    result = _runtime(tmp_path, tool).execute(
+        ToolCall(id="call-1", name="nested", arguments=arguments)
+    )
+
+    assert result.success is True
+    assert tool.calls == [arguments]
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"items": "not-an-array"},
+        {"items": []},
+        {"items": [1]},
+        {"items": [{}]},
+        {"items": [{"status": "completed"}]},
+        {"items": [{"status": "pending", "extra": True}]},
+    ],
+)
+def test_runtime_rejects_invalid_nested_array_arguments(tmp_path, arguments) -> None:
+    tool = NestedRecordingTool()
+
+    result = _runtime(tmp_path, tool).execute(
+        ToolCall(id="call-1", name="nested", arguments=arguments)
+    )
+
+    assert result.success is False
+    assert result.error is not None
+    assert result.error.type == "invalid_arguments"
+    assert tool.calls == []

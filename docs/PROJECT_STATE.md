@@ -6,18 +6,18 @@
 - 用途：为用户和新的 AI 会话提供唯一、最新的实施状态与交接信息
 - 适用范围：当前分支、已完成工作、验证记录、风险和下一步
 - 当前状态：活动文档
-- 最后更新时间：2026-08-27
+- 最后更新时间：2026-08-28
 - 权威内容：实际进度；计划安排以 `docs/ROADMAP.md` 为准
 
 ## 当前里程碑
 
-第三阶段“配置与 DeepSeekProvider”已经完成并通过本地及真实 API 契约验证。项目现已具备环境配置校验、OpenAI 客户端构造、DeepSeek Chat Completions 消息转换、普通文本与多工具调用解析、usage 保留、错误脱敏和有限重试；真实契约覆盖普通文本响应与单次结构化工具调用。当前产物仍是 Python 核心库：CLI、规划状态机、`finish_task` 和正式成功终止尚未实现。
+第四阶段“规划状态机与可靠终止”已经完成实现并通过最终轻量验证。项目现已具备原子计划更新、显式阶段转换、`update_plan`、`finish_task`、实际验证证据检查，以及成功、取消、轮数、总超时、连续错误、重复动作、上下文耗尽、模型失败和内部错误等终止判断。当前产物仍是 Python 核心库：活动上下文管理、持续 CLI 和事件日志尚未实现。
 
 ## 当前仓库状态
 
 - 主要分支：`main`
 - 远程跟踪：`origin/main`
-- 当前交付基线：Task 4 配置、DeepSeekProvider、单元/契约测试、依赖声明和同步文档；
+- 当前交付基线：Task 5 规划执行验证状态机、可靠终止、控制工具、单元/定向集成测试及同步文档；
 - 提交哈希、工作区清洁度和远程同步状态属于易变运行信息，交接时分别以 `git log -1` 和 `git status --short --branch` 的实时结果为准，本文不复制可能在提交或 push 后立即失效的值。
 
 ## 已确认的关键决定
@@ -59,13 +59,20 @@
 - 已实现 `AgentConfig.from_env()`，读取 API Key、Base URL、模型、最大轮数和命令超时；空白可选值回落到默认值，非法数值在启动期失败，配置对象的 `repr` 不暴露 Key；
 - 已实现 `DeepSeekProvider`，把内部 system、user、assistant、tool 消息及工具 Schema 转换为 Chat Completions 请求，并把文本、多个工具调用、finish reason 和 usage 转换回内部类型；
 - 已实现 Provider 协议错误和 API 错误分类；非法或非对象 JSON 参数不执行，认证及客户端错误不重试，连接、超时、限流和服务端错误最多调用三次并递增等待；
-- 已声明 OpenAI Python 客户端运行依赖，默认 pytest 排除 `contract` 标记，并提供两个需显式授权和真实 Key 的 DeepSeek 契约测试。
+- 已声明 OpenAI Python 客户端运行依赖，默认 pytest 排除 `contract` 标记，并提供五个需显式授权和真实 Key 的 DeepSeek 契约测试，覆盖普通文本、结构化工具调用、工具结果回传及两个控制工具 Schema。
+- 已实现显式 `AgentStateMachine` 转换表，非法阶段转换不修改当前状态，活动状态可进入 FAILED 或 CANCELLED，终态不能直接恢复为活动状态；
+- 已实现 `PlanManager` 完整快照原子更新，校验非空计划、唯一 ID、合法状态迁移、最多一个 `in_progress`、未完成项删除和新项伪造 completed 等情况，并保留隔离的内存历史快照；
+- 已扩展项目使用的 JSON Schema 子集，支持嵌套 object、array、enum 和 minItems，以校验结构化计划；
+- 已实现 `update_plan` 和 `finish_task` 控制工具；前者绑定当前 PlanManager，后者只产生包含 summary、verification 和 limitations 的完成请求；
+- 已实现 `TerminationPolicy`，只有非空已完成计划、非空完成说明和 Controller 实际观察到的成功命令或只读检查同时存在时才接受成功；
+- 已将规划、执行、验证状态机接入 AgentController；无计划执行和无证据完成均结构化拒绝，普通 assistant 文本保持非成功，成功报告携带摘要、验证和限制；
+- 已实现用户取消、最大轮数、总超时、连续错误、重复动作、上下文耗尽、模型失败、内部错误和 assistant_response 等终止原因，其中内部错误使用固定脱敏消息。
 
 ## 尚未开始
 
-- 规划、上下文、错误和终止实现；
+- 活动上下文管理和结构化事件日志；
 - CLI 与持续交互会话；
-- 规划、上下文等后续单元测试，以及端到端测试；
+- 上下文、CLI 等后续单元测试，以及端到端测试；
 - 演示项目、视频和最终 `README.txt`。
 
 ## 最近验证
@@ -103,10 +110,22 @@
 - `git status --short --branch --untracked-files=all` 只显示 Task 4 的预期源码、测试和文档修改，分支为 `main...origin/main [ahead 4]`。
 - 经用户单独授权，使用 WSL `uv run --no-sync --env-file .env --python .venv/bin/python` 完成脱敏配置预检，确认 Key 已加载、Base URL 为 `https://api.deepseek.com`、模型为 `deepseek-v4-flash`；
 - 真实 DeepSeek 契约测试：`python -m pytest tests/contract/test_deepseek_api.py -q -m contract` 退出码为 0，结果为 `2 passed in 26.95s`，验证了普通文本响应与单次结构化工具调用；提交前再次复核配置及 Provider 单元测试，退出码为 0，结果为 `20 passed in 0.50s`，受影响文件 Ruff 结果为 `All checks passed!`，compileall 和 `git diff --check` 均以退出码 0 完成。
+- Task 5 状态机 TDD RED：`tests/unit/test_plan_manager.py` 首次因 `coding_agent.agent.state` 不存在而收集失败；最小状态机实现后为 `8 passed in 0.42s`。
+- Task 5 PlanManager TDD RED：同一测试文件因 `coding_agent.planning` 不存在而收集失败；实现原子计划更新后为 `20 passed in 0.63s`。最终复核发现 blocked 项可被删除的完成绕过风险，新增回归先得到 `1 failed, 20 passed`，修复后为 `21 passed in 0.67s`。
+- Task 5 嵌套 Schema TDD RED：Registry 测试先得到 `1 failed, 19 passed`，证明对象数组尚不受支持；递归校验实现后发现测试夹具错误并查明根因，修正夹具后为 `20 passed in 0.66s`。
+- Task 5 控制工具 TDD RED：`tests/unit/test_termination.py` 首次因 `coding_agent.tools.control` 不存在而收集失败；实现 `update_plan` 和只表达意图的 `finish_task` 后为 `4 passed in 0.57s`。
+- Task 5 终止策略 TDD RED：同一测试文件因 `coding_agent.agent.termination` 不存在而收集失败；首轮实现后为 `26 passed in 0.75s`。最终补充修改后旧证据失效测试先得到 `3 failed, 26 passed`，修复后为 `29 passed in 0.61s`。
+- Task 5 Controller TDD RED：6 个新定向节点均因旧 Controller 不接受 TerminationPolicy 而失败；实现接入后 Windows Python 3.11 诊断为 `6 passed in 0.24s`，并修复旧 `MODEL_ERROR` 枚举名兼容问题。
+- Task 5 最终 WSL 单元测试：`.venv/bin/python -m pytest tests/unit/test_plan_manager.py tests/unit/test_termination.py tests/unit/test_tool_registry.py -q` 退出码为 0，结果为 `70 passed in 1.26s`。
+- Task 5 最终 WSL Controller 定向测试分三组运行，每组结果分别为 `3 passed in 0.53s`、`3 passed in 0.54s` 和 `3 passed in 0.53s`，共覆盖 9 个明确节点；未运行整个集成测试文件。
+- Task 5 最终 WSL Ruff 分三组检查受影响源码、单元测试和 Controller 集成测试文件，三组退出码均为 0，结果均为 `All checks passed!`。
+- Task 5 最终 WSL compileall：`.venv/bin/python -m compileall -q src/coding_agent tests/unit/test_plan_manager.py tests/unit/test_termination.py tests/integration/test_agent_loop.py` 退出码为 0，无错误输出。
+- Task 5 `git diff --check` 退出码为 0，仅有本机 Git 的 LF 转 CRLF 提示；强 Key 模式对已跟踪文件无命中。本地 `.env` 存在但由 `.gitignore` 忽略且未读取，`__pycache__`、`.pyc` 和 egg-info 为已忽略生成物，Git 状态没有意外生成文件。
+- 经用户授权扩展并运行 Task 5 真实 DeepSeek 契约测试：新增工具结果第二轮回传、`update_plan` 嵌套参数和 `finish_task` 完整参数三个场景；WSL Python 3.11.16 结果为 `5 passed in 32.60s`，Windows Python 3.11.9 交叉验证结果为 `5 passed in 22.60s`，两次退出码均为 0。首次 WSL 尝试因旧代理环境无法完成 TLS 握手而中断，用户切换代理后连通性探测和测试均恢复；测试及日志未输出 API Key。
 
 ## 尚未运行的较重测试
 
-经用户授权已运行 `tests/integration/test_agent_loop.py`、Task 4 真实 DeepSeek API 契约测试，并已安装 OpenAI 客户端依赖。没有运行全量集成目录、端到端或全量覆盖率测试；依赖安装访问了 Python 包索引，契约测试产生了两次真实模型请求和少量 API 费用。
+经用户授权已在早期阶段运行过当时的完整 `tests/integration/test_agent_loop.py` 并安装 OpenAI 客户端依赖；本阶段运行当前文件中的 9 个明确 Task 5/回归节点，并在 WSL 和 Windows 分别运行扩展后的五个真实 DeepSeek API 契约测试。没有重新运行完整集成文件，也没有运行全量集成目录、端到端或全量覆盖率测试；本阶段未安装依赖，两轮成功契约测试各包含六次短模型请求，另一次因旧代理环境中断的 WSL 尝试可能产生额外请求和少量 API 费用。
 
 ## 已知风险
 
@@ -117,7 +136,8 @@
 - 当前 DeepSeekProvider 显式关闭思考模式，不保存 `reasoning_content`；
 - Bash 子进程不是完整沙箱，必须准确说明安全边界；
 - CommandPolicy 只识别明确危险模式，未识别 Shell 命令理论上仍可访问工作区外资源；
-- 最小 Controller 的所有停止原因均为非成功，必须等 `finish_task` 与 TerminationPolicy 实现后才能报告正式成功；
+- 当前验证证据按工具类型和结构化结果识别，并不解析任意命令语义；退出码为 0 只能证明该命令成功执行，不能单独证明任务逻辑正确；
+- 用户取消在模型调用和工具边界检查，当前同步 Provider 调用期间不能抢占正在进行的网络请求；
 - 上下文估算不是厂商精确 token 计算；
 - 视频演示存在模型输出波动，需要提前固定简短场景并演练。
 
@@ -128,7 +148,7 @@
 
 ## 下一项具体任务
 
-按 `docs/ROADMAP.md` Task 5 实现规划状态机、`update_plan`、`finish_task` 与可靠终止，并先用本地单元测试覆盖非法状态转换、缺少验证证据、最大轮数、连续错误和重复动作。完整集成测试、commit 和 push 均需另行授权。
+按 `docs/ROADMAP.md` Task 6 实现活动上下文管理、持续 CLI 与结构化事件日志，并保持完整集成测试、commit 和 push 分别审批。
 
 ## 更新规则
 

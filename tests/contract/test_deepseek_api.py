@@ -9,6 +9,7 @@ import pytest
 from coding_agent.config import AgentConfig
 from coding_agent.models.deepseek import DeepSeekProvider
 from coding_agent.models.types import Message, MessageRole
+from coding_agent.tools.control import FinishTaskTool, UpdatePlanTool
 
 pytestmark = pytest.mark.contract
 
@@ -62,3 +63,110 @@ def test_deepseek_returns_a_parseable_tool_call() -> None:
     assert len(response.message.tool_calls) == 1
     assert response.message.tool_calls[0].name == "echo"
     assert response.message.tool_calls[0].arguments == {"value": "contract-test"}
+
+
+def test_deepseek_consumes_a_tool_result_in_the_next_round() -> None:
+    provider = _live_provider()
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "echo",
+                "description": "Echo a supplied value",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"value": {"type": "string"}},
+                    "required": ["value"],
+                    "additionalProperties": False,
+                },
+            },
+        }
+    ]
+    user_message = Message(
+        role=MessageRole.USER,
+        content=(
+            "Call the echo function exactly once with value 'contract-round-trip'. "
+            "After receiving its result, reply with exactly: round-trip-complete"
+        ),
+    )
+
+    first_response = provider.complete([user_message], tools)
+
+    assert len(first_response.message.tool_calls) == 1
+    tool_call = first_response.message.tool_calls[0]
+    assert tool_call.name == "echo"
+    assert tool_call.arguments == {"value": "contract-round-trip"}
+
+    second_response = provider.complete(
+        [
+            user_message,
+            first_response.message,
+            Message(
+                role=MessageRole.TOOL,
+                content='{"value":"contract-round-trip"}',
+                tool_call_id=tool_call.id,
+            ),
+        ],
+        tools,
+    )
+
+    assert second_response.message.tool_calls == []
+    assert second_response.message.content is not None
+    assert second_response.message.content.strip() == "round-trip-complete"
+    assert second_response.usage.total_tokens > 0
+
+
+def test_deepseek_returns_nested_update_plan_arguments() -> None:
+    response = _live_provider().complete(
+        [
+            Message(
+                role=MessageRole.USER,
+                content=(
+                    "Call update_plan exactly once with one item. Use id 'contract-step', "
+                    "description 'Validate the live contract', status 'in_progress', and "
+                    "verification 'Run the contract test'. Do not answer without calling "
+                    "the function."
+                ),
+            )
+        ],
+        [UpdatePlanTool.spec.to_api_schema()],
+    )
+
+    assert len(response.message.tool_calls) == 1
+    tool_call = response.message.tool_calls[0]
+    assert tool_call.name == "update_plan"
+    assert tool_call.arguments == {
+        "items": [
+            {
+                "id": "contract-step",
+                "description": "Validate the live contract",
+                "status": "in_progress",
+                "verification": "Run the contract test",
+            }
+        ]
+    }
+
+
+def test_deepseek_returns_complete_finish_task_arguments() -> None:
+    response = _live_provider().complete(
+        [
+            Message(
+                role=MessageRole.USER,
+                content=(
+                    "Call finish_task exactly once with summary 'Contract verified', "
+                    "verification 'Live API contract test passed', and limitations "
+                    "'No end-to-end CLI coverage'. Do not answer without calling the function."
+                ),
+            )
+        ],
+        [FinishTaskTool.spec.to_api_schema()],
+    )
+
+    assert len(response.message.tool_calls) == 1
+    tool_call = response.message.tool_calls[0]
+    assert tool_call.name == "finish_task"
+    assert tool_call.arguments == {
+        "summary": "Contract verified",
+        "verification": "Live API contract test passed",
+        "limitations": "No end-to-end CLI coverage",
+    }

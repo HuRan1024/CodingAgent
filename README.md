@@ -4,11 +4,11 @@ CodingAgent 是一个面向软件工程推免考核项目的 Linux-first Python 
 
 ## 当前状态
 
-项目已完成工程骨架、内部类型、确定性 FakeModel、统一工具运行时、五个文件工具、Bash 工具、工作区级安全护栏、环境配置和 DeepSeekProvider。Provider 已能在非思考模式下转换内部消息与工具 Schema，解析普通文本、多个工具调用、finish reason 和 usage，并对网络、限流及服务端错误实施最多三次调用的有限重试；相关本地测试已在 WSL/Python 3.11 中通过。
+项目已完成工程骨架、内部类型、确定性 FakeModel、统一工具运行时、五个文件工具、Bash 工具、工作区级安全护栏、环境配置、DeepSeekProvider，以及规划、执行、验证状态机。Provider 已能在非思考模式下转换内部消息与工具 Schema，解析普通文本、多个工具调用、finish reason 和 usage，并对网络、限流及服务端错误实施最多三次调用的有限重试；相关本地测试已在 Python 3.11 中通过。
 
-当前产物是可导入、可测试的 Python 核心库，还没有用户交互 CLI。DeepSeek 普通文本响应与单次工具调用已通过真实 API 契约测试；计划管理、`finish_task` 和正式成功终止尚未实现，普通 assistant 文本只会以非成功的 `assistant_response` 停止当前最小循环。
+当前产物是可导入、可测试的 Python 核心库，还没有用户交互 CLI。DeepSeek 普通文本响应与单次工具调用已通过真实 API 契约测试；每个任务现在必须先建立有效计划，只有 `finish_task` 同时满足计划全部完成、非空验证说明和 Controller 实际观察到的成功验证工具结果时，才能正式成功。普通 assistant 文本仍只会以非成功的 `assistant_response` 停止循环。
 
-本阶段默认注册的本地工具为：`list_directory`、`read_file`、`search_text`、`write_file`、`replace_text` 和 `run_command`。文件工具只接受工作区内的 POSIX 相对路径；危险命令因尚无审批界面会返回 `approval_required`，不会启动子进程。
+Controller 向模型提供八个工具：`list_directory`、`read_file`、`search_text`、`write_file`、`replace_text`、`run_command`、`update_plan` 和 `finish_task`。文件工具只接受工作区内的 POSIX 相对路径；危险命令因尚无审批界面会返回 `approval_required`，不会启动子进程。`finish_task` 只是完成请求，最终结果由 TerminationPolicy 裁决。
 
 ## 目标能力
 

@@ -6,7 +6,7 @@
 - 用途：定义第一版正式方案的系统边界、组件职责、状态机、数据流和安全模型
 - 适用范围：Python CLI、DeepSeek 默认适配器、单 Agent 规划执行闭环
 - 当前状态：已确认，部分实现
-- 最后核对日期：2026-08-27
+- 最后核对日期：2026-08-28
 - 权威内容：组件接口边界、运行阶段和核心策略
 
 ## 1. 架构目标
@@ -80,7 +80,9 @@ ConversationManager 保存完整消息历史，并为每次请求构造受预算
 
 ### 3.5 PlanManager
 
-计划项包含稳定 ID、描述、状态和验证方法。状态为 `pending`、`in_progress`、`completed` 或 `blocked`。计划由模型通过 `update_plan` 创建或更新，Manager 校验状态转换并保留变更记录。
+计划项包含稳定 ID、描述、状态和验证方法。状态为 `pending`、`in_progress`、`completed` 或 `blocked`。计划由模型通过 `update_plan` 创建或更新，Manager 在替换 `SessionState.current_plan` 前原子校验完整快照，并保存隔离的内存变更历史。
+
+当前规则要求计划非空、ID 唯一、同时最多一个 `in_progress`。新 ID 不能直接以 `completed` 出现，`pending` 或 `blocked` 不能跳过 `in_progress` 直接完成；验证失败时，`completed` 可以重新进入 `in_progress`。非法更新不改变当前计划。
 
 第一轮计划展示后自动执行。底层保留 `stop_after_plan` 和 `require_plan_approval` 策略位置，以便增量实现 `--plan-only` 或用户批准。
 
@@ -101,13 +103,15 @@ ToolRegistry 保存工具实现并按注册顺序生成 API 所需 JSON Schema�
 
 多工具调用按响应顺序执行，以避免读写依赖和并发冲突。
 
-当前已实现前六个本地工具。默认限制为：Bash 30 秒，stdout 与 stderr 各 20,000 字符，单文件读取 100,000 字符，目录列表 500 项，搜索结果 200 条，单个搜索文件 1 MB。控制工具留到规划与终止阶段实现。
+前六个本地工具由默认 Runtime 注册；Controller 再注册绑定当前 PlanManager 的 `update_plan` 和只表达完成意图的 `finish_task`。默认限制为：Bash 30 秒，stdout 与 stderr 各 20,000 字符，单文件读取 100,000 字符，目录列表 500 项，搜索结果 200 条，单个搜索文件 1 MB。
 
 ### 3.7 TerminationPolicy
 
-终止判断集中管理。模型调用 `finish_task` 只表示完成意图，Controller 还必须检查计划状态和验证证据。不满足条件时返回结构化拒绝，让模型继续处理。
+终止判断集中管理。模型调用 `finish_task` 只表示完成意图；只有计划非空且全部完成、完成请求包含非空 summary 和 verification，并且 Controller 在当前任务实际观察到有效验证工具结果时，TerminationPolicy 才接受正式成功。不满足条件时返回 `completion_requirements_not_met` 结构化拒绝，让模型继续处理。
 
-非成功终止至少包括：用户取消、最大轮数、任务总超时、连续错误、重复动作、上下文耗尽、模型失败和内部异常。
+有效证据包括退出码为 0 且未超时的 `run_command`，以及成功的 `list_directory`、`read_file` 或 `search_text`；写文件、替换文本、计划更新、普通文本、失败工具、非零命令和超时命令均不算验证证据。成功的文件写入或替换会清空此前证据，后续失败或超时的验证尝试也会使旧证据失效，确保完成依据晚于最近一次修改且没有被更新的失败结果推翻。
+
+已实现的非成功终止包括：用户取消、最大轮数、任务总超时、连续错误、重复动作、上下文耗尽、模型失败、内部异常和普通文本响应。默认总超时为 300 秒，连续错误和重复动作阈值均为 3；阈值和单调时钟可注入测试。上下文耗尽由后续 ContextManager 设置 `context_statistics.exhausted`，当前策略已能识别该信号。
 
 ### 3.8 Observability
 
@@ -178,6 +182,8 @@ INITIALIZING
 
 第一轮实际策略为：生成计划后自动进入执行，不等待用户批准。Plan 模式是后续策略增量，不是另一套 Agent 实现。
 
+当前 `AgentStateMachine` 使用显式转换表。`INITIALIZING`、`PLANNING`、`EXECUTING` 和 `VERIFYING` 可进入 `FAILED` 或 `CANCELLED`；终态不能通过普通转换重新进入活动状态。规划阶段没有有效计划时，普通执行工具返回 `plan_required`；完成请求也会被拒绝并停留在 PLANNING。
+
 ## 6. 单轮数据流
 
 1. ContextManager 从 `SessionState` 构造模型上下文。
@@ -189,7 +195,7 @@ INITIALIZING
 7. TerminationPolicy 检查成功、失败或继续条件。
 8. 若继续，进入下一轮；若结束，生成结构化任务摘要并返回 CLI。
 
-当前最小 Controller 收到普通文本且没有工具调用时，以 `assistant_response` 停止并明确保持非成功状态。后续接入 `finish_task` 和 TerminationPolicy 后，只有计划与验证证据满足要求才允许正式成功。
+Controller 收到普通文本且没有工具调用时，以 `assistant_response` 停止并明确保持非成功状态。`finish_task` 被拒绝时会把结构化错误写回消息历史并从 VERIFYING 返回 EXECUTING；只有 TerminationPolicy 接受后才进入 COMPLETED。
 
 ## 7. 上下文策略
 
@@ -206,6 +212,7 @@ INITIALIZING
 - 命令非零退出：作为有效观察结果返回，不等同于运行时崩溃。
 - 命令超时：终止进程组并记录部分输出。
 - 内部异常：保留会话一致性，普通模式隐藏敏感堆栈。
+- Controller 错误：模型异常映射为 `model_failure`；未预期编排异常映射为固定脱敏的 `internal_error`。连续失败工具结果达到阈值时停止，任一成功工具结果清零连续错误计数。
 
 ## 9. 安全模型
 

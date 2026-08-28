@@ -133,27 +133,38 @@ def _validate_arguments(
     issues: list[str] = []
     if schema.get("type") != "object":
         raise ArgumentValidationError(["tool schema must have object type"])
+    _validate_object(arguments, schema, issues, prefix="")
+    if issues:
+        raise ArgumentValidationError(issues)
+
+
+def _validate_object(
+    value: dict[str, JsonValue],
+    schema: dict[str, JsonValue],
+    issues: list[str],
+    *,
+    prefix: str,
+) -> None:
     properties_value = schema.get("properties", {})
     required_value = schema.get("required", [])
     if not isinstance(properties_value, dict) or not isinstance(required_value, list):
-        raise ArgumentValidationError(["tool schema has invalid properties or required"])
+        issues.append("tool schema has invalid properties or required")
+        return
     properties = cast(dict[str, JsonValue], properties_value)
     required = [item for item in required_value if isinstance(item, str)]
 
     for name in required:
-        if name not in arguments:
-            issues.append(f"missing required argument: {name}")
+        if name not in value:
+            issues.append(f"missing required argument: {prefix}{name}")
     if schema.get("additionalProperties") is False:
-        for name in arguments:
+        for name in value:
             if name not in properties:
-                issues.append(f"unknown argument: {name}")
-    for name, value in arguments.items():
+                issues.append(f"unknown argument: {prefix}{name}")
+    for name, item in value.items():
         property_schema = properties.get(name)
         if not isinstance(property_schema, dict):
             continue
-        _validate_value(name, value, property_schema, issues)
-    if issues:
-        raise ArgumentValidationError(issues)
+        _validate_value(f"{prefix}{name}", item, property_schema, issues)
 
 
 def _validate_value(
@@ -163,6 +174,26 @@ def _validate_value(
     issues: list[str],
 ) -> None:
     expected_type = schema.get("type")
+    if expected_type == "object":
+        if not isinstance(value, dict):
+            issues.append(f"argument {name} must be object")
+            return
+        _validate_object(value, schema, issues, prefix=f"{name}.")
+        return
+    if expected_type == "array":
+        if not isinstance(value, list):
+            issues.append(f"argument {name} must be array")
+            return
+        minimum_items = schema.get("minItems")
+        if type(minimum_items) is int and len(value) < minimum_items:
+            issues.append(f"argument {name} must contain at least {minimum_items} items")
+        item_schema = schema.get("items")
+        if not isinstance(item_schema, dict):
+            issues.append(f"argument {name} has invalid item schema")
+            return
+        for index, item in enumerate(value):
+            _validate_value(f"{name}[{index}]", item, item_schema, issues)
+        return
     valid = {
         "string": isinstance(value, str),
         "boolean": type(value) is bool,
@@ -172,6 +203,9 @@ def _validate_value(
     if not valid:
         issues.append(f"argument {name} must be {expected_type}")
         return
+    allowed = schema.get("enum")
+    if isinstance(allowed, list) and value not in allowed:
+        issues.append(f"argument {name} must be one of: {', '.join(map(str, allowed))}")
     minimum = schema.get("minimum")
     if minimum is not None and isinstance(value, (int, float)) and value < minimum:
         issues.append(f"argument {name} must be at least {minimum}")
