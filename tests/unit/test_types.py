@@ -222,6 +222,43 @@ def test_assistant_tool_call_and_tool_result_message_are_valid() -> None:
     assert tool.role is MessageRole.TOOL
 
 
+def test_assistant_reasoning_round_trip() -> None:
+    message = Message(
+        role=MessageRole.ASSISTANT,
+        content="final",
+        reasoning_content="private reasoning",
+    )
+
+    assert Message.from_dict(message.to_dict()) == message
+    assert message.to_dict()["reasoning_content"] == "private reasoning"
+
+
+@pytest.mark.parametrize("role", [MessageRole.SYSTEM, MessageRole.USER, MessageRole.TOOL])
+def test_only_assistant_message_can_carry_reasoning_content(role: MessageRole) -> None:
+    kwargs: dict[str, object] = {
+        "role": role,
+        "content": "content",
+        "reasoning_content": "private reasoning",
+    }
+    if role is MessageRole.TOOL:
+        kwargs["tool_call_id"] = "call-1"
+
+    with pytest.raises(ValueError, match="reasoning_content"):
+        Message(**kwargs)  # type: ignore[arg-type]
+
+
+def test_message_rejects_invalid_reasoning_content() -> None:
+    with pytest.raises(TypeError, match="reasoning_content"):
+        Message(
+            role=MessageRole.ASSISTANT,
+            content="final",
+            reasoning_content=object(),  # type: ignore[arg-type]
+        )
+
+    with pytest.raises(ValueError, match="reasoning_content"):
+        Message(role=MessageRole.ASSISTANT, content="final", reasoning_content="  ")
+
+
 @pytest.mark.parametrize(
     "factory",
     [

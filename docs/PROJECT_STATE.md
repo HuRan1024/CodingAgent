@@ -11,7 +11,7 @@
 
 ## 当前里程碑
 
-迭代一已经结束：Task 1 至 Task 7 的可靠 Agent 闭环、需求追踪和演示场景已完成代码与对应验证，Task 8 的全仓格式、Ruff、默认离线 pytest、覆盖率、compileall、差异和凭据/产物门禁已通过。迭代二“可靠交互工作台”的需求、架构决策和 Task 9 至 Task 15 实施顺序已于 2026 年 8 月 29 日确认并写入文档，但尚未编写任何迭代二业务代码或测试。干净环境安装路径、视频与最终 `README.txt` 按用户决定留到迭代二之后的最终交付阶段。
+迭代一已经结束：Task 1 至 Task 7 的可靠 Agent 闭环、需求追踪和演示场景已完成代码与对应验证，Task 8 的全仓格式、Ruff、默认离线 pytest、覆盖率、compileall、差异和凭据/产物门禁已通过。迭代二“可靠交互工作台”的需求、架构决策和 Task 9 至 Task 15 实施顺序已于 2026 年 8 月 29 日确认并写入文档；Task 9 的严格领域契约和对应离线单元测试已完成，尚未提交，Task 10 至 Task 15 尚未实施。干净环境安装路径、视频与最终 `README.txt` 按用户决定留到迭代二之后的最终交付阶段。
 
 ## 当前仓库状态
 
@@ -82,10 +82,13 @@
 - 已添加确定性 FakeModel 失败恢复集成测试，在真实临时工作区执行计划、读取、两次修改、失败和成功验证，并断言正式完成所需的计划与退出码证据；
 - 已添加必须需求追踪矩阵，自动从 `docs/REQUIREMENTS.md` 提取 REQ-001 至 REQ-019，并校验每项映射到现存负责组件、正常路径和失败或边界路径测试；
 - 已确认迭代二需求与技术方案，新增自包含 `docs/ITERATION_2.md`、ADR-0005 和 Task 9 至 Task 15 的 TDD 实施计划；现有需求、架构、开发、测试和路线图已同步为“计划中”，未把目标能力误写为已实现。
+- Task 9 已为 `Message` 增加仅 assistant 可携带的非空可选 `reasoning_content`，并纳入精确字段校验和 `to_dict()` / `from_dict()` 往返；Provider 解析、流式聚合和 reasoning 回传仍留在 Task 10。
+- Task 9 已实现线程安全且幂等的 `CancellationToken`，并定义文本、reasoning、工具开始、工具参数、usage 和 finish 六类严格 `ModelStreamEvent`；事件只保存项目自有类型和 JSON 可序列化字段。
+- Task 9 已定义 `ProjectMetadata`、`SessionMetadata`、`WorkspaceBinding` 和 `ContextCheckpoint`；会话 ID/checkpoint ID 使用规范 UUID，checkpoint 校验事件序号范围，会话元数据保留后续 rename/archive 所需标题和归档状态，工作区绑定当前只接受 `shared`。
+- Task 9 已定义 `PermissionMode`、`PermissionDecision`、`InteractionRequest`、`InteractionDecision` 和不依赖 CLI/Textual 的 `InteractionPort`；项目恢复边界可通过 `require_session_project()` 拒绝跨项目会话绑定。
 
 ## 尚未完成
 
-- Task 9：迭代二严格领域契约和 reasoning Message；
 - Task 10：完整流式 Provider、assembler、取消和 reasoning 回传；
 - Task 11：项目/会话隔离、SessionJournal、快照和恢复；
 - Task 12：权限模式、简洁审批、Plan 版本批准和 ask_user；
@@ -170,10 +173,14 @@
 - `.venv/bin/python -m compileall -q src tests` 和 `git diff --check` 退出码均为 0；后者仅输出本机 Git 的 LF 转 CRLF 提示；
 - Task 8 审计：强 `sk-`/Bearer 凭据模式对仓库文件无命中；本地 `.env` 存在、含非空 Key 且由 `.gitignore` 覆盖，实际 Key 与全部已跟踪及未忽略文件的匹配数为 0；`.venv`、`tests/.demo_runs/`、`.coverage`、`.pytest_cache` 和 `.ruff_cache` 均被忽略，未忽略缓存或构建产物为 0，未跟踪文件只有本阶段两个预期集成测试。
 - 2026 年 8 月 29 日文档同步提交前复核：WSL 针对性运行 `tests/unit/test_shell_tool.py`、`tests/integration/test_failure_recovery.py` 和 `tests/integration/test_requirement_matrix.py`，退出码为 0，结果为 `18 passed in 17.74s`；`ruff format --check .` 结果为 `69 files already formatted`，`ruff check .` 结果为 `All checks passed!`；`git diff --check` 退出码为 0，仅有本机 LF 转 CRLF 提示。`.env` 仍被忽略且未被跟踪，实际 Key 与全部已跟踪及未忽略文件的匹配数为 0，未跟踪文件仍只有两个预期集成测试。
+- Task 9 TDD RED：`python -m pytest tests/unit/test_types.py tests/unit/test_streaming_types.py tests/unit/test_iteration2_types.py -q` 首次退出码为 1，因 `coding_agent.cancellation` 和 `coding_agent.interaction` 尚不存在产生 2 个收集错误；单独运行 `tests/unit/test_types.py` 得到 `5 failed, 28 passed`，失败均为 `Message` 不接受 `reasoning_content`，符合预期。
+- Task 9 会话生命周期字段补充 RED：只运行新增标题/归档节点得到 `1 failed, 2 passed`，失败原因为 `SessionMetadata.new()` 尚不接受 `title`；最小实现后同一命令为 `3 passed in 0.08s`。
+- Task 9 最终针对性测试：`python -m pytest tests/unit/test_types.py tests/unit/test_streaming_types.py tests/unit/test_iteration2_types.py -q` 使用 Windows Python 3.11，退出码为 0，结果为 `65 passed in 0.24s`。
+- Task 9 Ruff：Windows `python -m ruff check ...` 因该解释器未安装 Ruff 退出码为 1，未安装或升级依赖；改用仓库现有 WSL `.venv/bin/ruff check` 对同一受影响文件集合检查，退出码为 0，结果为 `All checks passed!`；同一文件集合的 `.venv/bin/ruff format --check` 退出码为 0，结果为 `8 files already formatted`。
 
 ## 尚未运行的较重测试
 
-本阶段已运行默认排除 contract 的全量 pytest 与覆盖率。没有重新运行九个真实 DeepSeek 协议及 Agent/CLI contract 节点，没有安装或升级依赖，也没有在新建干净环境中复核 README 安装路径；这些操作仍需单独授权，其中真实 API 测试会联网并产生少量费用。
+Task 8 曾运行默认排除 contract 的全量 pytest 与覆盖率；Task 9 按审批边界只运行三个领域类型单元测试文件和受影响 Ruff，没有重新运行全量 pytest、完整集成、覆盖率、九个真实 DeepSeek 协议及 Agent/CLI contract 节点，也没有安装或升级依赖、运行端到端/人工终端验证或在新建干净环境中复核 README 安装路径。这些较重操作仍需单独授权，其中真实 API 测试会联网并产生少量费用。
 
 ## 已知风险
 
@@ -181,7 +188,7 @@
 - WSL 系统默认 Python 仍为 3.8.10，项目验证必须显式使用 uv 管理的 Python 3.11 或仓库 `.venv`；
 - WSL 中原有 GitLab APT 软件源签名已过期，未来执行 `apt-get update` 会出现警告，但不影响当前 uv 环境；
 - DeepSeek 普通文本和单次工具调用已通过真实契约测试；多工具调用、错误响应和重试行为仍只由本地替身覆盖；
-- 当前 DeepSeekProvider 显式关闭思考模式，不保存 `reasoning_content`；
+- `Message` 现在可以严格保存 `reasoning_content`，但当前 DeepSeekProvider 仍显式关闭思考模式，尚未解析、流式聚合或按工具调用协议回传该字段；
 - 当前 DeepSeekProvider 仍是同步 `complete(stream=False)`，迭代二流式接口只是已确认目标，尚未实现；
 - Bash 子进程不是完整沙箱，必须准确说明安全边界；
 - CommandPolicy 只识别明确危险模式，未识别 Shell 命令理论上仍可访问工作区外资源；
@@ -201,7 +208,7 @@
 
 ## 下一项具体任务
 
-按 `docs/superpowers/plans/2026-08-29-iteration-2-reliable-workbench.md` 执行 Task 9：先为 reasoning Message、ModelStreamEvent、项目/会话/工作区绑定、权限交互类型和 CancellationToken 写失败测试，再实现最小严格领域契约。当前只完成了方案文档，尚未开始 Task 9 代码。commit 和 push 仍需分别获得明确授权。
+Task 9 达到当前计划的代码与轻量验证门槛后，下一项为 `docs/superpowers/plans/2026-08-29-iteration-2-reliable-workbench.md` 中的 Task 10：先为跨 chunk 文本、reasoning、多工具、usage、非法流和取消写失败测试，再实现完整流式 Provider 与 assembler。Task 10 不应在 Task 9 获得单独 commit 处理前提前实施；commit 和 push 仍需分别获得明确授权。
 
 ## 更新规则
 

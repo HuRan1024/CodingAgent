@@ -150,6 +150,7 @@ class ToolCall:
 class Message:
     role: MessageRole
     content: str | None
+    reasoning_content: str | None = None
     tool_call_id: str | None = None
     tool_calls: list[ToolCall] = field(default_factory=list)
 
@@ -157,6 +158,10 @@ class Message:
         self.role = _coerce_enum(self.role, MessageRole, "Message.role")
         if self.content is not None and not isinstance(self.content, str):
             raise TypeError("Message.content must be a string or None")
+        if self.reasoning_content is not None:
+            self.reasoning_content = _require_nonempty_string(
+                self.reasoning_content, "Message.reasoning_content"
+            )
         if not isinstance(self.tool_calls, list) or any(
             not isinstance(call, ToolCall) for call in self.tool_calls
         ):
@@ -171,6 +176,8 @@ class Message:
 
         if self.content is None:
             raise ValueError(f"{self.role.value} Message requires content")
+        if self.reasoning_content is not None:
+            raise ValueError(f"{self.role.value} Message cannot have reasoning_content")
         if self.tool_calls:
             raise ValueError(f"{self.role.value} Message cannot have tool_calls")
 
@@ -187,6 +194,7 @@ class Message:
         return {
             "role": self.role.value,
             "content": self.content,
+            "reasoning_content": self.reasoning_content,
             "tool_call_id": self.tool_call_id,
             "tool_calls": [call.to_dict() for call in self.tool_calls],
         }
@@ -196,7 +204,7 @@ class Message:
         mapping = _require_mapping(value, "Message")
         _require_exact_keys(
             mapping,
-            {"role", "content", "tool_call_id", "tool_calls"},
+            {"role", "content", "reasoning_content", "tool_call_id", "tool_calls"},
             "Message",
         )
         tool_calls = mapping["tool_calls"]
@@ -205,6 +213,7 @@ class Message:
         return cls(
             role=mapping["role"],
             content=mapping["content"],
+            reasoning_content=mapping["reasoning_content"],
             tool_call_id=mapping["tool_call_id"],
             tool_calls=[ToolCall.from_dict(call) for call in tool_calls],
         )
