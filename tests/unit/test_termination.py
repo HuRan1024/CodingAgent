@@ -1,11 +1,24 @@
+import threading
+import time
+from pathlib import Path
+
 import pytest
 
 from coding_agent.agent.termination import TerminationPolicy, TerminationReason
+from coding_agent.interaction.broker import InteractionBroker
+from coding_agent.interaction.types import InteractionDecision
 from coding_agent.models.types import PlanItem, PlanStatus, ToolCall
+from coding_agent.persistence.journal import SessionJournal
 from coding_agent.planning.manager import PlanManager
 from coding_agent.session import SessionState
 from coding_agent.tools.base import ToolContext, ToolError, ToolResult
-from coding_agent.tools.control import FinishRequest, FinishTaskTool, UpdatePlanTool
+from coding_agent.tools.control import (
+    AskUserTool,
+    FinishRequest,
+    FinishTaskTool,
+    SubmitPlanTool,
+    UpdatePlanTool,
+)
 from coding_agent.tools.registry import ToolRegistry, ToolRuntime
 
 
@@ -47,6 +60,40 @@ def _state_with_plan(tmp_path, status: PlanStatus) -> SessionState:
         )
     ]
     return state
+
+
+def _broker(tmp_path: Path, session_id: str) -> InteractionBroker:
+    return InteractionBroker(
+        SessionJournal.create(tmp_path / "events.jsonl"),
+        session_id=session_id,
+    )
+
+
+def _respond_next(
+    broker: InteractionBroker,
+    *,
+    choice: str,
+    response: str | None = None,
+) -> threading.Thread:
+    def respond() -> None:
+        deadline = time.monotonic() + 1.0
+        while time.monotonic() < deadline:
+            request = broker.pending_request
+            if request is not None:
+                broker.respond(
+                    InteractionDecision(
+                        request_id=request.request_id,
+                        choice=choice,
+                        response=response,
+                    )
+                )
+                return
+            time.sleep(0.005)
+        raise AssertionError("interaction request was not published")
+
+    worker = threading.Thread(target=respond, daemon=True)
+    worker.start()
+    return worker
 
 
 def _successful_result(
@@ -157,6 +204,110 @@ def test_finish_tool_accepts_explicit_empty_limitations(tmp_path):
 
     assert result.success is True
     assert result.data["limitations"] == ""
+
+
+def test_submit_plan_rejects_missing_valid_plan_without_requesting_user(tmp_path):
+    state = SessionState.new(tmp_path)
+    manager = PlanManager(state)
+    broker = _broker(tmp_path, state.session_id)
+    runtime = _runtime(tmp_path, SubmitPlanTool(manager, broker, state.session_id))
+
+    result = runtime.execute(ToolCall(id="submit-1", name="submit_plan", arguments={}))
+
+    assert result.success is False
+    assert result.error is not None
+    assert result.error.type == "invalid_plan"
+    assert broker.pending_request is None
+
+
+def test_submit_plan_approves_only_the_current_structure_version(tmp_path):
+    state = SessionState.new(tmp_path)
+    manager = PlanManager(state)
+    manager.update([_state_with_plan(tmp_path, PlanStatus.PENDING).current_plan[0]])
+    broker = _broker(tmp_path, state.session_id)
+    responder = _respond_next(broker, choice="approve")
+    runtime = _runtime(tmp_path, SubmitPlanTool(manager, broker, state.session_id))
+
+    result = runtime.execute(ToolCall(id="submit-1", name="submit_plan", arguments={}))
+    responder.join(timeout=1.0)
+
+    assert result.success is True
+    assert result.data == {"approved": True, "version": 1, "feedback": None}
+    assert manager.approved_version == 1
+    request_event = broker.journal.read_valid()[0]
+    assert request_event.data["request"]["body"].startswith("Plan version: 1\n")
+
+
+def test_submit_plan_returns_modification_feedback_without_approval(tmp_path):
+    state = SessionState.new(tmp_path)
+    manager = PlanManager(state)
+    manager.update([_state_with_plan(tmp_path, PlanStatus.PENDING).current_plan[0]])
+    broker = _broker(tmp_path, state.session_id)
+    responder = _respond_next(
+        broker,
+        choice="modify",
+        response="Split the implementation step",
+    )
+    runtime = _runtime(tmp_path, SubmitPlanTool(manager, broker, state.session_id))
+
+    result = runtime.execute(ToolCall(id="submit-1", name="submit_plan", arguments={}))
+    responder.join(timeout=1.0)
+
+    assert result.success is True
+    assert result.data == {
+        "approved": False,
+        "version": 1,
+        "feedback": "Split the implementation step",
+    }
+    assert manager.is_approved is False
+
+
+def test_ask_user_returns_structured_answer_from_broker(tmp_path):
+    state = SessionState.new(tmp_path)
+    broker = _broker(tmp_path, state.session_id)
+    responder = _respond_next(
+        broker,
+        choice="tests/unit",
+        response="Focus on unit tests",
+    )
+    runtime = _runtime(tmp_path, AskUserTool(broker, state.session_id))
+
+    result = runtime.execute(
+        ToolCall(
+            id="ask-1",
+            name="ask_user",
+            arguments={
+                "question": "Which scope?",
+                "options": ["tests/unit", "tests/integration"],
+            },
+        )
+    )
+    responder.join(timeout=1.0)
+
+    assert result.success is True
+    assert result.data["choice"] == "tests/unit"
+    assert result.data["response"] == "Focus on unit tests"
+    assert isinstance(result.data["request_id"], str)
+
+
+def test_ask_user_cancel_returns_explicit_cancelled_error(tmp_path):
+    state = SessionState.new(tmp_path)
+    broker = _broker(tmp_path, state.session_id)
+    responder = _respond_next(broker, choice="cancel")
+    runtime = _runtime(tmp_path, AskUserTool(broker, state.session_id))
+
+    result = runtime.execute(
+        ToolCall(
+            id="ask-1",
+            name="ask_user",
+            arguments={"question": "Continue?", "options": []},
+        )
+    )
+    responder.join(timeout=1.0)
+
+    assert result.success is False
+    assert result.error is not None
+    assert result.error.type == "interaction_cancelled"
 
 
 def test_finish_policy_rejects_empty_plan_even_with_observed_evidence(tmp_path):

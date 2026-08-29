@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from coding_agent.interaction.broker import InteractionBroker
+from coding_agent.interaction.types import InteractionKind, InteractionRequest
 from coding_agent.models.types import (
     JsonValue,
     PlanItem,
@@ -106,6 +108,150 @@ class UpdatePlanTool:
         return ToolOutcome(data={"items": [item.to_dict() for item in updated]})
 
 
+class SubmitPlanTool:
+    spec = ToolSpec(
+        name="submit_plan",
+        description="Submit the current plan for explicit user approval.",
+        parameters={
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": False,
+        },
+    )
+
+    def __init__(
+        self,
+        manager: PlanManager,
+        broker: InteractionBroker | None,
+        session_id: str,
+    ) -> None:
+        if not isinstance(manager, PlanManager):
+            raise TypeError("manager must be PlanManager")
+        if broker is not None and not isinstance(broker, InteractionBroker):
+            raise TypeError("broker must be InteractionBroker or None")
+        if not isinstance(session_id, str) or not session_id:
+            raise TypeError("session_id must be a non-empty string")
+        if broker is not None and broker.session_id != session_id:
+            raise ValueError("broker must belong to the plan session")
+        self.manager = manager
+        self.broker = broker
+        self.session_id = session_id
+
+    def run(
+        self,
+        arguments: Mapping[str, JsonValue],
+        context: ToolContext,
+    ) -> ToolOutcome:
+        if not self.manager.has_plan or self.manager.structure_version < 1:
+            raise ToolExecutionError(
+                "invalid_plan",
+                "a valid plan is required before submission",
+            )
+        if self.broker is None:
+            raise ToolExecutionError(
+                "interaction_unavailable",
+                "plan approval requires an interaction broker",
+            )
+        version = self.manager.structure_version
+        request = InteractionRequest.new(
+            session_id=self.session_id,
+            kind=InteractionKind.PLAN_APPROVAL,
+            body=_render_plan_for_approval(self.manager),
+            options=["approve", "modify", "deny", "cancel"],
+        )
+        decision = self.broker.request(request)
+        if decision.choice == "cancel":
+            raise ToolExecutionError(
+                "interaction_cancelled",
+                "plan approval was cancelled",
+            )
+        if decision.choice == "approve":
+            self.manager.approve(version)
+            approved = True
+            feedback = None
+        else:
+            approved = False
+            feedback = decision.response
+            if decision.choice == "modify" and feedback is None:
+                raise ToolExecutionError(
+                    "invalid_interaction",
+                    "plan modification requires feedback",
+                )
+        return ToolOutcome(
+            data={
+                "approved": approved,
+                "version": version,
+                "feedback": feedback,
+            }
+        )
+
+
+class AskUserTool:
+    spec = ToolSpec(
+        name="ask_user",
+        description="Ask the user one blocking question and return the durable answer.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "question": {"type": "string", "minLength": 1},
+                "options": {
+                    "type": "array",
+                    "items": {"type": "string", "minLength": 1},
+                },
+            },
+            "required": ["question"],
+            "additionalProperties": False,
+        },
+    )
+
+    def __init__(
+        self,
+        broker: InteractionBroker | None,
+        session_id: str,
+    ) -> None:
+        if broker is not None and not isinstance(broker, InteractionBroker):
+            raise TypeError("broker must be InteractionBroker or None")
+        if not isinstance(session_id, str) or not session_id:
+            raise TypeError("session_id must be a non-empty string")
+        if broker is not None and broker.session_id != session_id:
+            raise ValueError("broker must belong to the interaction session")
+        self.broker = broker
+        self.session_id = session_id
+
+    def run(
+        self,
+        arguments: Mapping[str, JsonValue],
+        context: ToolContext,
+    ) -> ToolOutcome:
+        if self.broker is None:
+            raise ToolExecutionError(
+                "interaction_unavailable",
+                "ask_user requires an interaction broker",
+            )
+        options_value = arguments.get("options", [])
+        assert isinstance(options_value, list)
+        request = InteractionRequest.new(
+            session_id=self.session_id,
+            kind=InteractionKind.ASK_USER,
+            body=str(arguments["question"]),
+            options=[str(option) for option in options_value],
+        )
+        decision = self.broker.request(request)
+        if decision.choice == "cancel":
+            raise ToolExecutionError(
+                "interaction_cancelled",
+                "user question was cancelled",
+            )
+        return ToolOutcome(
+            data={
+                "request_id": request.request_id,
+                "choice": decision.choice,
+                "response": decision.response,
+            }
+        )
+
+
 class FinishTaskTool:
     spec = ToolSpec(
         name="finish_task",
@@ -128,3 +274,10 @@ class FinishTaskTool:
         context: ToolContext,
     ) -> ToolOutcome:
         return ToolOutcome(data=FinishRequest.from_mapping(arguments).to_dict())
+
+
+def _render_plan_for_approval(manager: PlanManager) -> str:
+    lines = [f"Plan version: {manager.structure_version}", "Approve this plan?"]
+    for index, item in enumerate(manager.items, start=1):
+        lines.append(f"{index}. {item.description} — {item.verification}")
+    return "\n".join(lines)

@@ -14,13 +14,30 @@ _ACTIVE_PHASES = {
     AgentPhase.PLANNING,
     AgentPhase.EXECUTING,
     AgentPhase.VERIFYING,
+    AgentPhase.WAITING_FOR_USER,
 }
 
 _ALLOWED_TRANSITIONS: dict[AgentPhase, set[AgentPhase]] = {
     AgentPhase.INITIALIZING: {AgentPhase.PLANNING},
-    AgentPhase.PLANNING: {AgentPhase.EXECUTING},
-    AgentPhase.EXECUTING: {AgentPhase.VERIFYING},
-    AgentPhase.VERIFYING: {AgentPhase.EXECUTING, AgentPhase.COMPLETED},
+    AgentPhase.PLANNING: {
+        AgentPhase.EXECUTING,
+        AgentPhase.WAITING_FOR_USER,
+    },
+    AgentPhase.EXECUTING: {
+        AgentPhase.PLANNING,
+        AgentPhase.VERIFYING,
+        AgentPhase.WAITING_FOR_USER,
+    },
+    AgentPhase.VERIFYING: {
+        AgentPhase.EXECUTING,
+        AgentPhase.WAITING_FOR_USER,
+        AgentPhase.COMPLETED,
+    },
+    AgentPhase.WAITING_FOR_USER: {
+        AgentPhase.PLANNING,
+        AgentPhase.EXECUTING,
+        AgentPhase.VERIFYING,
+    },
     AgentPhase.COMPLETED: set(),
     AgentPhase.FAILED: set(),
     AgentPhase.CANCELLED: set(),

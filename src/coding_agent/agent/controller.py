@@ -24,10 +24,17 @@ from coding_agent.observability.events import (
     NullEventSink,
     emit_safely,
 )
+from coding_agent.permissions.gate import PermissionAction, PermissionGate
 from coding_agent.planning.manager import PlanManager
 from coding_agent.session import SessionState, TaskSummary
 from coding_agent.tools.base import ToolError, ToolResult
-from coding_agent.tools.control import FinishRequest, FinishTaskTool, UpdatePlanTool
+from coding_agent.tools.control import (
+    AskUserTool,
+    FinishRequest,
+    FinishTaskTool,
+    SubmitPlanTool,
+    UpdatePlanTool,
+)
 from coding_agent.tools.registry import ToolRuntime
 
 LoopStopReason = TerminationReason
@@ -59,6 +66,7 @@ class AgentController:
         termination_policy: TerminationPolicy | None = None,
         conversation_manager: ConversationManager | None = None,
         event_sink: EventSink | None = None,
+        permission_gate: PermissionGate | None = None,
     ) -> None:
         if type(max_iterations) is not int:
             raise TypeError("max_iterations must be an integer")
@@ -74,6 +82,16 @@ class AgentController:
         self.event_sink = event_sink or NullEventSink()
         self.max_iterations = self.termination_policy.max_iterations
         self.plan_manager = PlanManager(state)
+        if permission_gate is not None and not isinstance(permission_gate, PermissionGate):
+            raise TypeError("permission_gate must be PermissionGate or None")
+        if permission_gate is not None:
+            if (
+                runtime.permission_gate is not None
+                and runtime.permission_gate is not permission_gate
+            ):
+                raise ValueError("runtime already uses a different permission gate")
+            runtime.permission_gate = permission_gate
+        self.permission_gate = permission_gate
         self._register_control_tools()
         self._machine = AgentStateMachine(AgentPhase.INITIALIZING)
         self._cancellation_token = CancellationToken()
@@ -82,10 +100,19 @@ class AgentController:
         self._verification_results: list[str] = []
 
     def _register_control_tools(self) -> None:
-        for name in ("update_plan", "finish_task"):
+        names = ["update_plan", "finish_task"]
+        if self.permission_gate is not None:
+            names[1:1] = ["submit_plan", "ask_user"]
+        for name in names:
             if self.runtime.registry.get(name) is not None:
                 raise ValueError(f"runtime already contains reserved control tool {name!r}")
         self.runtime.registry.register(UpdatePlanTool(self.plan_manager))
+        if self.permission_gate is not None:
+            broker = self.permission_gate.broker
+            self.runtime.registry.register(
+                SubmitPlanTool(self.plan_manager, broker, self.state.session_id)
+            )
+            self.runtime.registry.register(AskUserTool(broker, self.state.session_id))
         self.runtime.registry.register(FinishTaskTool())
 
     def cancel(self) -> None:
@@ -102,6 +129,8 @@ class AgentController:
         return report
 
     def _run_task(self, task: str) -> TaskReport:
+        if self.permission_gate is not None:
+            self.permission_gate.begin_task()
         self.plan_manager.reset()
         self.termination_policy.reset()
         self.state.iteration_count = 0
@@ -247,6 +276,11 @@ class AgentController:
                 return self._terminate(decision)
 
     def _execute_call(self, call: ToolCall) -> ToolResult:
+        if self.permission_gate is not None:
+            return self._execute_permissioned_call(call)
+        return self._execute_legacy_call(call)
+
+    def _execute_legacy_call(self, call: ToolCall) -> ToolResult:
         if self._machine.phase is AgentPhase.PLANNING and call.name not in {
             "update_plan",
             "finish_task",
@@ -263,6 +297,57 @@ class AgentController:
             if self._machine.phase is AgentPhase.PLANNING:
                 self._transition(AgentPhase.EXECUTING)
             return result
+        if call.name != "finish_task" or not result.success:
+            return result
+
+        request = FinishRequest.from_mapping(call.arguments)
+        if self._machine.phase is AgentPhase.PLANNING:
+            decision = self.termination_policy.evaluate_finish(self.state, request)
+            return self._completion_rejection(call, decision)
+
+        self._transition(AgentPhase.VERIFYING)
+        decision = self.termination_policy.evaluate_finish(self.state, request)
+        if decision.should_stop:
+            return result
+        self._transition(AgentPhase.EXECUTING)
+        return self._completion_rejection(call, decision)
+
+    def _execute_permissioned_call(self, call: ToolCall) -> ToolResult:
+        assert self.permission_gate is not None
+        waiting = call.name in {"submit_plan", "ask_user"}
+        if not waiting:
+            evaluation = self.permission_gate.evaluate(call, self.runtime.context)
+            waiting = evaluation.action is PermissionAction.ASK
+
+        previous_phase = self._machine.phase
+        if waiting:
+            self._transition(AgentPhase.WAITING_FOR_USER)
+        result = self.runtime.execute(call)
+
+        if result.error is not None and result.error.type == "interaction_cancelled":
+            self._cancellation_token.cancel()
+            return result
+
+        if call.name == "submit_plan" and result.success:
+            approved = result.data.get("approved") is True
+            if approved:
+                self.permission_gate.allow_approved_plan()
+                self._transition(AgentPhase.EXECUTING)
+            else:
+                self.permission_gate.return_to_base_mode()
+                self._transition(AgentPhase.PLANNING)
+            return result
+
+        if waiting:
+            self._transition(previous_phase)
+
+        if call.name == "update_plan" and result.success:
+            if not self.plan_manager.is_approved:
+                self.permission_gate.return_to_base_mode()
+                if self._machine.phase is AgentPhase.EXECUTING:
+                    self._transition(AgentPhase.PLANNING)
+            return result
+
         if call.name != "finish_task" or not result.success:
             return result
 
@@ -314,6 +399,7 @@ class AgentController:
             AgentPhase.PLANNING,
             AgentPhase.EXECUTING,
             AgentPhase.VERIFYING,
+            AgentPhase.WAITING_FOR_USER,
         }:
             self._transition(target)
         if decision.reason is TerminationReason.USER_CANCELLED:
@@ -369,6 +455,8 @@ class AgentController:
                 self._verification_results.append(serialized)
 
     def _finalize_task(self, task: str, report: TaskReport) -> None:
+        if self.permission_gate is not None:
+            self.permission_gate.end_task()
         result = (
             report.summary
             or report.final_text

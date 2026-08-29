@@ -7,6 +7,7 @@ from typing import cast
 
 from coding_agent.models.base import ToolSchema
 from coding_agent.models.types import JsonValue, ToolCall
+from coding_agent.permissions.gate import PermissionGate
 from coding_agent.tools.base import (
     Tool,
     ToolContext,
@@ -44,9 +45,22 @@ class ToolRegistry:
 
 
 class ToolRuntime:
-    def __init__(self, registry: ToolRegistry, context: ToolContext) -> None:
+    def __init__(
+        self,
+        registry: ToolRegistry,
+        context: ToolContext,
+        *,
+        permission_gate: PermissionGate | None = None,
+    ) -> None:
+        if not isinstance(registry, ToolRegistry):
+            raise TypeError("registry must be ToolRegistry")
+        if not isinstance(context, ToolContext):
+            raise TypeError("context must be ToolContext")
+        if permission_gate is not None and not isinstance(permission_gate, PermissionGate):
+            raise TypeError("permission_gate must be PermissionGate or None")
         self.registry = registry
         self.context = context
+        self.permission_gate = permission_gate
 
     def schemas(self) -> list[ToolSchema]:
         return self.registry.schemas()
@@ -69,29 +83,65 @@ class ToolRuntime:
                 "tool arguments failed validation",
                 {"issues": exc.issues},
             )
+        if self.permission_gate is not None:
+            try:
+                self.permission_gate.authorize(call, self.context)
+            except ToolExecutionError as exc:
+                return self._failure(
+                    call,
+                    exc.error_type,
+                    exc.message,
+                    exc.details,
+                )
+            except Exception:
+                return self._failure(
+                    call,
+                    "internal_tool_error",
+                    "tool authorization failed unexpectedly",
+                    {},
+                )
         try:
             outcome = tool.run(call.arguments, self.context)
         except ToolExecutionError as exc:
-            return self._failure(
+            result = self._failure(
                 call,
                 exc.error_type,
                 exc.message,
                 exc.details,
             )
         except Exception:
-            return self._failure(
+            result = self._failure(
                 call,
                 "internal_tool_error",
                 "tool execution failed unexpectedly",
                 {},
             )
-        return ToolResult(
-            call_id=call.id,
-            tool_name=call.name,
-            success=True,
-            data=outcome.data,
-            metadata=outcome.metadata,
-        )
+        else:
+            result = ToolResult(
+                call_id=call.id,
+                tool_name=call.name,
+                success=True,
+                data=outcome.data,
+                metadata=outcome.metadata,
+            )
+        if self.permission_gate is not None:
+            try:
+                self.permission_gate.record_result(call, result)
+            except ToolExecutionError as exc:
+                return self._failure(
+                    call,
+                    exc.error_type,
+                    exc.message,
+                    exc.details,
+                )
+            except Exception:
+                return self._failure(
+                    call,
+                    "internal_tool_error",
+                    "tool result persistence failed unexpectedly",
+                    {},
+                )
+        return result
 
     @staticmethod
     def _failure(

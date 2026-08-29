@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Iterable
 
 from coding_agent.models.types import PlanItem, PlanStatus
@@ -45,6 +47,11 @@ class PlanManager:
             raise TypeError("state must be SessionState")
         self._state = state
         self._history: list[tuple[PlanItem, ...]] = []
+        self._structure_version = 1 if state.current_plan else 0
+        self._structure_digest = (
+            _structure_digest(state.current_plan) if state.current_plan else None
+        )
+        self._approved_version: int | None = None
 
     @property
     def has_plan(self) -> bool:
@@ -60,9 +67,48 @@ class PlanManager:
     def history(self) -> tuple[tuple[PlanItem, ...], ...]:
         return tuple(_snapshot(revision) for revision in self._history)
 
+    @property
+    def items(self) -> tuple[PlanItem, ...]:
+        return _snapshot(self._state.current_plan)
+
+    @property
+    def structure_version(self) -> int:
+        return self._structure_version
+
+    @property
+    def structure_digest(self) -> str | None:
+        return self._structure_digest
+
+    @property
+    def approved_version(self) -> int | None:
+        return self._approved_version
+
+    @property
+    def is_approved(self) -> bool:
+        return (
+            self.has_plan
+            and self._approved_version is not None
+            and self._approved_version == self._structure_version
+        )
+
     def reset(self) -> None:
         self._state.current_plan = []
         self._history.clear()
+        self._structure_version = 0
+        self._structure_digest = None
+        self._approved_version = None
+
+    def approve(self, version: int) -> None:
+        if type(version) is not int:
+            raise TypeError("version must be an integer")
+        if not self.has_plan or self._structure_version < 1:
+            raise PlanValidationError("cannot approve without a valid plan")
+        if version != self._structure_version:
+            raise PlanValidationError(
+                f"cannot approve stale plan version {version}; current version is "
+                f"{self._structure_version}"
+            )
+        self._approved_version = version
 
     def update(self, items: Iterable[PlanItem]) -> tuple[PlanItem, ...]:
         candidates = list(items)
@@ -110,6 +156,30 @@ class PlanManager:
                 "cannot remove unfinished plan items: " + ", ".join(removed_unfinished)
             )
 
+        candidate_digest = _structure_digest(candidate_snapshot)
+        structure_changed = candidate_digest != self._structure_digest
         self._state.current_plan = list(_snapshot(candidate_snapshot))
+        if structure_changed:
+            self._structure_version += 1
+            self._structure_digest = candidate_digest
+            self._approved_version = None
         self._history.append(_snapshot(candidate_snapshot))
         return _snapshot(candidate_snapshot)
+
+
+def _structure_digest(items: Iterable[PlanItem]) -> str:
+    structure = [
+        {
+            "id": item.id,
+            "description": item.description,
+            "verification": item.verification,
+        }
+        for item in items
+    ]
+    canonical = json.dumps(
+        structure,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()

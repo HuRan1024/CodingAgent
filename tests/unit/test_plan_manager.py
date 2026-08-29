@@ -35,11 +35,18 @@ def test_state_machine_rejects_planning_to_completed_without_mutating_phase():
     [
         (AgentPhase.INITIALIZING, AgentPhase.PLANNING),
         (AgentPhase.PLANNING, AgentPhase.EXECUTING),
+        (AgentPhase.PLANNING, AgentPhase.WAITING_FOR_USER),
+        (AgentPhase.EXECUTING, AgentPhase.WAITING_FOR_USER),
+        (AgentPhase.EXECUTING, AgentPhase.PLANNING),
+        (AgentPhase.WAITING_FOR_USER, AgentPhase.PLANNING),
+        (AgentPhase.WAITING_FOR_USER, AgentPhase.EXECUTING),
         (AgentPhase.EXECUTING, AgentPhase.VERIFYING),
+        (AgentPhase.VERIFYING, AgentPhase.WAITING_FOR_USER),
         (AgentPhase.VERIFYING, AgentPhase.EXECUTING),
         (AgentPhase.VERIFYING, AgentPhase.COMPLETED),
         (AgentPhase.EXECUTING, AgentPhase.CANCELLED),
         (AgentPhase.PLANNING, AgentPhase.FAILED),
+        (AgentPhase.WAITING_FOR_USER, AgentPhase.CANCELLED),
     ],
 )
 def test_state_machine_accepts_declared_transitions(start, target):
@@ -242,3 +249,85 @@ def test_plan_manager_reports_plan_presence_and_completion(tmp_path):
     manager.reset()
     assert state.current_plan == []
     assert manager.history == ()
+
+
+def test_plan_structure_version_starts_at_one_and_ignores_status_changes(tmp_path):
+    state = SessionState.new(tmp_path)
+    manager = PlanManager(state)
+
+    manager.update([_item("one", PlanStatus.PENDING)])
+    initial_digest = manager.structure_digest
+    manager.approve(manager.structure_version)
+    manager.update([_item("one", PlanStatus.IN_PROGRESS)])
+    manager.update([_item("one", PlanStatus.COMPLETED)])
+
+    assert manager.structure_version == 1
+    assert manager.structure_digest == initial_digest
+    assert manager.approved_version == 1
+    assert manager.is_approved is True
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        _item("one", PlanStatus.PENDING, description="Rewritten step"),
+        _item("one", PlanStatus.PENDING, verification="Run a different check"),
+    ],
+)
+def test_structural_text_change_increments_version_and_revokes_approval(
+    tmp_path,
+    changed,
+):
+    manager = PlanManager(SessionState.new(tmp_path))
+    manager.update([_item("one", PlanStatus.PENDING)])
+    original_digest = manager.structure_digest
+    manager.approve(1)
+
+    manager.update([changed])
+
+    assert manager.structure_version == 2
+    assert manager.structure_digest != original_digest
+    assert manager.approved_version is None
+    assert manager.is_approved is False
+
+
+def test_adding_plan_item_increments_version_and_revokes_approval(tmp_path):
+    manager = PlanManager(SessionState.new(tmp_path))
+    manager.update([_item("one", PlanStatus.PENDING)])
+    manager.approve(1)
+
+    manager.update(
+        [
+            _item("one", PlanStatus.PENDING),
+            _item("two", PlanStatus.PENDING),
+        ]
+    )
+
+    assert manager.structure_version == 2
+    assert manager.is_approved is False
+
+
+def test_plan_manager_rejects_stale_or_missing_plan_approval(tmp_path):
+    manager = PlanManager(SessionState.new(tmp_path))
+
+    with pytest.raises(PlanValidationError, match="valid plan"):
+        manager.approve(0)
+
+    manager.update([_item("one", PlanStatus.PENDING)])
+    with pytest.raises(PlanValidationError, match="version"):
+        manager.approve(2)
+
+    assert manager.approved_version is None
+
+
+def test_plan_manager_reset_clears_structure_and_approval_state(tmp_path):
+    manager = PlanManager(SessionState.new(tmp_path))
+    manager.update([_item("one", PlanStatus.PENDING)])
+    manager.approve(1)
+
+    manager.reset()
+
+    assert manager.structure_version == 0
+    assert manager.structure_digest is None
+    assert manager.approved_version is None
+    assert manager.is_approved is False

@@ -6,12 +6,12 @@
 - 用途：为用户和新的 AI 会话提供唯一、最新的实施状态与交接信息
 - 适用范围：当前分支、已完成工作、验证记录、风险和下一步
 - 当前状态：活动文档
-- 最后更新时间：2026-08-29
+- 最后更新时间：2026-08-30
 - 权威内容：实际进度；计划安排以 `docs/ROADMAP.md` 为准
 
 ## 当前里程碑
 
-迭代一已经结束：Task 1 至 Task 7 的可靠 Agent 闭环、需求追踪和演示场景已完成代码与对应验证，Task 8 的全仓格式、Ruff、默认离线 pytest、覆盖率、compileall、差异和凭据/产物门禁已通过。迭代二“可靠交互工作台”的需求、架构决策和 Task 9 至 Task 15 实施顺序已于 2026 年 8 月 29 日确认并写入文档；Task 9 的严格领域契约、Task 10 的完整流式模型通道，以及 Task 11 的项目隔离、多会话日志、原子快照、恢复和 plain CLI 生命周期入口均已完成并纳入本地提交。Task 12 至 Task 15 尚未实施。干净环境安装路径、视频与最终 `README.txt` 按用户决定留到迭代二之后的最终交付阶段。
+迭代一已经结束：Task 1 至 Task 7 的可靠 Agent 闭环、需求追踪和演示场景已完成代码与对应验证，Task 8 的全仓格式、Ruff、默认离线 pytest、覆盖率、compileall、差异和凭据/产物门禁已通过。迭代二“可靠交互工作台”的需求、架构决策和 Task 9 至 Task 15 实施顺序已于 2026 年 8 月 29 日确认并写入文档；Task 9 的严格领域契约、Task 10 的完整流式模型通道和 Task 11 的项目隔离、多会话恢复均已纳入本地提交，Task 12 的权限门、Plan 版本审批与等待式交互已实现并完成针对性验证但尚未提交。Task 13 至 Task 15 尚未实施。干净环境安装路径、视频与最终 `README.txt` 按用户决定留到迭代二之后的最终交付阶段。
 
 ## 当前仓库状态
 
@@ -96,10 +96,14 @@
 - Task 11 已实现 `SessionStore.create/list/resume/rename/archive/snapshot`、确定性首任务标题、保留历史的 clear-context 和严格 `SessionRecovery`；每个 session 拥有独立 metadata、snapshot、journal 和 checkpoints 目录，归档不硬删除。快照通过同目录短临时文件、flush/fsync 和 `os.replace` 原子更新，替换失败保留旧快照并清理临时文件。
 - Task 11 恢复先校验当前项目与 `WorkspaceBinding`，再载入快照并回放 journal 尾部；跨项目恢复被 `require_session_project()` 拒绝，中断任务标记为 `interrupted`，未回答的 `InteractionRequest` 保持待处理，模型流失败产生的 assistant 草稿不会进入恢复状态。
 - Task 11 已扩展 plain CLI 的 `/new`、`/sessions`、`/resume`、`/rename`、`/archive`、`/clear`、`/status` 和 `--new`、`--resume`、`--continue`；用户消息在调用模型前写 journal，任务终止后写 journal 并更新快照，journal 失败停止当前交互，快照失败则保留 journal 并明确警告。
+- Task 12 已实现三种本地权限模式与固定决策顺序：硬拒绝优先于 Plan 限制、敏感/高风险判断、`accept_edits`、当前运行期精确规则和用户审批；工作区越界、提权/系统/设备命令及删除工作区根目录不能获批，高风险与敏感操作不能生成运行期规则。
+- Task 12 已实现只公开操作摘要、相对目标或完整命令及简短原因的 `ToolPreviewer`；调用摘要和源文件摘要仅保留在私有决策字段，文件或参数在等待审批期间变化会返回 `stale_preview` 且不执行工具。
+- Task 12 已实现线程安全、每会话单 pending 的 `InteractionBroker`：请求先写 journal 再等待，回答先持久化再唤醒；恢复请求保留原 request ID，错误 ID/选项不唤醒，取消写入拒绝性决定并使当前交互返回取消。
+- Task 12 已为 Plan 结构增加版本、摘要和当前版本批准状态；状态变化不改变结构版本，描述、验证标准或步骤集合变化会增加版本并撤销批准。`submit_plan` 把具体版本写入持久审批正文并等待，批准后当前任务从基础 `plan` 临时进入 `ask`，任务结束恢复基础模式；`ask_user` 返回结构化 tool result。
+- Task 12 已在 `ToolRuntime` 执行工具前接入权限门；修改性调用在副作用前持久化权限决定和调用意图，结果随后持久化，前置持久化失败不执行工具，结果持久化失败返回 `persistence_ambiguous`。`AgentController` 仅在显式传入权限门时注册新控制工具和启用等待态，保留现有未接线 plain CLI 的兼容路径。
 
 ## 尚未完成
 
-- Task 12：权限模式、简洁审批、Plan 版本批准和 ask_user；
 - Task 13：ApplicationRunner、LiveEventBus、InteractionBroker 和 Shell 主动取消；
 - Task 14：Textual TUI、会话选择、状态侧栏和 plain 后备；
 - Task 15：离线集成、持久化故障、需求追踪和文档收口；
@@ -203,9 +207,15 @@
 - Task 11 恢复边界复核 RED：新增伪造 snapshot 工作区节点后得到 `1 failed`，证明 metadata 虽已绑定当前项目但 `SessionState.workspace_root` 尚未二次校验；恢复时复用严格状态绑定校验后同一节点为 `1 passed in 0.18s`。
 - Task 11 最终静态与审计：受影响源码和测试的 `python -m compileall -q` 退出码为 0；`git diff --check` 退出码为 0，仅输出本机 LF 转 CRLF 提示。新增持久化源码和测试的 Key/Bearer 模式扫描无命中；`.env` 继续由 `.gitignore:81` 忽略，Git 未跟踪 `.env`、`.pyc`、`__pycache__`、pytest/ruff 缓存，状态仅包含 Task 11 预期文件。
 
+- Task 12 TDD RED：四个新单元文件首次收集得到 4 个错误，分别证明权限包、broker 和 `waiting_for_user` 尚不存在；Controller 首个批准集成节点随后因构造器不接受 `permission_gate` 得到 1 个预期失败。补充边界测试分别真实观察到验证态不能等待、`rm -rf .` 仅被判为可审批高风险、审批正文没有结构版本和执行态不能返回规划态，最小实现后均转绿。
+- Task 12 Windows Python 3.11 最终针对性验证：`python -m pytest` 仅运行 5 个受影响单元文件、批准/修改/拒绝/恢复 4 个明确集成节点及 1 个旧 Controller 兼容节点，退出码为 0，结果为 `110 passed in 1.67s`；没有运行整个集成文件、集成目录或全量 pytest。
+- Task 12 WSL Python 3.11 对同一目标集合复核，退出码为 0，结果为 `110 passed in 2.83s`。
+- Task 12 Ruff：Windows Python 未安装 Ruff，按约束没有安装或升级依赖；复用仓库现有 WSL `.venv/bin/ruff check` 检查 16 个受影响源码与测试文件，修正 1 个未使用导入和导入顺序后退出码为 0，结果为 `All checks passed!`；formatter 机械处理 7 个本任务文件后，`ruff format --check` 结果为 `16 files already formatted`。
+- Task 12 最终静态与审计：受影响源码和测试的 `python -m compileall -q` 退出码为 0；`git diff --check` 退出码为 0，仅输出本机 LF 转 CRLF 提示；新增/修改文件的 Key/Bearer 强模式扫描无命中，`.env`、pytest/ruff 缓存继续被忽略且没有被跟踪。未安装 Textual、未修改依赖声明，工作区状态只包含 Task 12 预期源码、测试和本文更新。
+
 ## 尚未运行的较重测试
 
-Task 8 曾运行默认排除 contract 的全量 pytest 与覆盖率；Task 9 至 Task 11 按审批边界只运行受影响单元测试、明确的 Controller/恢复集成节点、一个 6 项旧 CLI 回归文件和受影响 Ruff，没有重新运行全量 pytest、整个集成目录、覆盖率、真实 DeepSeek 协议及 Agent/CLI E2E，也没有安装或升级依赖、运行人工终端验证或在新建干净环境中复核 README 安装路径。这些较重操作仍需单独授权，其中真实 API 测试会联网并产生少量费用。
+Task 8 曾运行默认排除 contract 的全量 pytest 与覆盖率；Task 9 至 Task 12 按审批边界只运行受影响单元测试、明确的 Controller/恢复/权限集成节点、少量旧路径兼容回归和受影响 Ruff，没有重新运行全量 pytest、整个集成文件或目录、覆盖率、真实 DeepSeek 协议及 Agent/CLI E2E，也没有安装或升级依赖、运行人工终端验证或在新建干净环境中复核 README 安装路径。这些较重操作仍需单独授权，其中真实 API 测试会联网并产生少量费用。
 
 ## 已知风险
 
@@ -220,7 +230,7 @@ Task 8 曾运行默认排除 contract 的全量 pytest 与覆盖率；Task 9 至
 - 严格 Bash 会把未处理的顺序命令或管道失败视为整体失败，包括上游因 SIGPIPE 退出的管道；确需容忍时必须使用 `if`、`&&` 或 `||` 等条件结构显式表达；
 - Controller 和 Provider 使用线程安全 token 在 chunk 边界协作取消，并在观察到取消时关闭 SDK 流；若底层网络迭代器长时间阻塞在下一个 chunk，立即抢占仍取决于 Python 和 SDK；
 - 上下文估算使用字符数，不是厂商精确 token 计算；强制内容超限时会可靠终止而不是继续调用模型；
-- Task 11 已能恢复完整 SessionState、journal 尾部和待处理交互，但 Controller 内部的权限决策、修改性工具意图/结果等全部关键事实尚未统一接入 SessionJournal；该持久化门和 `persistence_ambiguous` 停止语义按计划在 Task 12、Task 13 与 Task 15 汇合，当前不得宣称已覆盖工具副作用歧义恢复。
+- Task 12 的权限门、broker 和等待状态当前只在显式构造的 Controller 路径启用；plain CLI 尚未通过统一 `ApplicationRunner` 创建 broker、journal、权限门和实时事件总线，也尚未把 `persistence_ambiguous` 升级为统一应用级停止/恢复流程，该接线属于 Task 13，当前不得宣称终端用户已经获得审批界面。
 - 迭代二范围横跨 Provider、会话、权限和 TUI，必须遵循 Task 9 至 Task 15 的依赖顺序；Textual 安装、真实 API 和完整集成仍需要用户另行授权；
 - 视频演示存在模型输出波动，需要提前固定简短场景并演练。
 
@@ -232,7 +242,7 @@ Task 8 曾运行默认排除 contract 的全量 pytest 与覆盖率；Task 9 至
 
 ## 下一项具体任务
 
-Task 11 的独立提交完成后，下一项为 `docs/superpowers/plans/2026-08-29-iteration-2-reliable-workbench.md` 中的 Task 12：先为三种权限模式、硬拒绝、简洁预览、文件变化失效、Plan 结构版本审批和 ask_user 恢复写失败测试，再实现 PermissionGate、InteractionBroker 与等待式交互。Task 12 的 commit 和后续 push 仍需分别获得明确授权。
+Task 12 获得独立 commit 授权并提交后，下一项为 `docs/superpowers/plans/2026-08-29-iteration-2-reliable-workbench.md` 中的 Task 13：先测试 plain/TUI 共用的 `ApplicationRunner`、可靠 journal 与实时事件总线分离、恢复待处理交互和 Shell 主动取消，再把 Task 12 的权限与等待能力接入统一应用层。Task 13 的依赖变更、commit 和后续 push 仍需分别获得明确授权。
 
 ## 更新规则
 

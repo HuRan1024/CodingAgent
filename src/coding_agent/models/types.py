@@ -111,6 +111,7 @@ class AgentPhase(StrEnum):
     PLANNING = "planning"
     EXECUTING = "executing"
     VERIFYING = "verifying"
+    WAITING_FOR_USER = "waiting_for_user"
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
