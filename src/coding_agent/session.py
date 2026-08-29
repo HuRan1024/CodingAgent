@@ -144,16 +144,29 @@ class SessionState:
         cls,
         workspace_root: str | PathLike[str],
         *,
+        session_id: str | None = None,
         phase: AgentPhase | str = AgentPhase.INITIALIZING,
     ) -> SessionState:
         path = os.fspath(workspace_root)
         if not isinstance(path, str):
             raise TypeError("workspace_root must resolve to a string path")
         return cls(
-            session_id=str(uuid4()),
+            session_id=str(uuid4()) if session_id is None else session_id,
             workspace_root=path,
             phase=phase,
         )
+
+    def clear_context(self) -> None:
+        """Reset active context while preserving session identity and workspace."""
+
+        self.messages.clear()
+        self.task_summaries.clear()
+        self.current_plan.clear()
+        self.phase = AgentPhase.INITIALIZING
+        self.iteration_count = 0
+        self.consecutive_error_count = 0
+        self.context_statistics.clear()
+        self.active_task_start_index = None
 
     def to_dict(self) -> dict[str, JsonValue]:
         return {

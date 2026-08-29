@@ -260,6 +260,7 @@ def test_main_without_workspace_uses_current_directory_and_project_env(
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(config_module, "PROJECT_ENV_FILE", env_file)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.chdir(workspace)
     observed: dict[str, object] = {}
 

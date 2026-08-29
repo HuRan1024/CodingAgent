@@ -11,7 +11,7 @@
 
 ## 当前里程碑
 
-迭代一已经结束：Task 1 至 Task 7 的可靠 Agent 闭环、需求追踪和演示场景已完成代码与对应验证，Task 8 的全仓格式、Ruff、默认离线 pytest、覆盖率、compileall、差异和凭据/产物门禁已通过。迭代二“可靠交互工作台”的需求、架构决策和 Task 9 至 Task 15 实施顺序已于 2026 年 8 月 29 日确认并写入文档；Task 9 的严格领域契约已提交，Task 10 的完整流式 Provider、严格聚合、Controller 增量事件和取消边界已完成代码与轻量离线验证、尚未提交，Task 11 至 Task 15 尚未实施。干净环境安装路径、视频与最终 `README.txt` 按用户决定留到迭代二之后的最终交付阶段。
+迭代一已经结束：Task 1 至 Task 7 的可靠 Agent 闭环、需求追踪和演示场景已完成代码与对应验证，Task 8 的全仓格式、Ruff、默认离线 pytest、覆盖率、compileall、差异和凭据/产物门禁已通过。迭代二“可靠交互工作台”的需求、架构决策和 Task 9 至 Task 15 实施顺序已于 2026 年 8 月 29 日确认并写入文档；Task 9 的严格领域契约、Task 10 的完整流式模型通道，以及 Task 11 的项目隔离、多会话日志、原子快照、恢复和 plain CLI 生命周期入口均已完成并纳入本地提交。Task 12 至 Task 15 尚未实施。干净环境安装路径、视频与最终 `README.txt` 按用户决定留到迭代二之后的最终交付阶段。
 
 ## 当前仓库状态
 
@@ -91,10 +91,14 @@
 - Task 10 已把 DeepSeek 改为 `stream=True` 和 usage 尾块协议，SDK chunk 立即转换为项目自有事件；支持可配置但默认关闭的 thinking、assistant reasoning 回放、多工具增量、流关闭和重试边界，有效文本/reasoning/工具参数增量出现后不再重试。
 - Task 10 已让 Controller 直接聚合 Provider 事件并向 EventSink 发送严格可序列化的 `model_stream_event`；仅在 assembler 成功后追加 assistant 消息，流失败或取消不会保存草稿，取消后 Controller 仍可复用。ConversationManager 现把 reasoning 计入字符预算，并继续把 assistant reasoning、工具调用及对应结果作为同一原子组选择或省略。
 - Task 10 已新增真实 DeepSeek 文本流、thinking/reasoning 回放和流式工具调用契约节点，并把真实 Agent E2E 的记录包装器迁移到 stream-first 协议；这些真实节点仅写入，未在本任务运行。
+- Task 11 已实现 Linux-first 状态路径：默认使用 `${XDG_STATE_HOME:-~/.local/state}/coding-agent`，允许显式状态根覆盖；项目 ID 由规范化绝对工作区路径生成稳定 SHA-256 摘要，并在 `project.json` 保存可读的 `shared` 工作区绑定。
+- Task 11 已实现严格 `SessionEvent` 和 `SessionJournal`：持久事件使用项目自有、JSON 可序列化类型，按会话内连续序号逐行追加 UTF-8 JSONL，每次写入 flush/fsync；只忽略未换行的尾部半条记录，中间损坏、已换行的非法尾记录、重复/跳号及在半条尾记录后继续追加均显式失败且不改写原文件。
+- Task 11 已实现 `SessionStore.create/list/resume/rename/archive/snapshot`、确定性首任务标题、保留历史的 clear-context 和严格 `SessionRecovery`；每个 session 拥有独立 metadata、snapshot、journal 和 checkpoints 目录，归档不硬删除。快照通过同目录短临时文件、flush/fsync 和 `os.replace` 原子更新，替换失败保留旧快照并清理临时文件。
+- Task 11 恢复先校验当前项目与 `WorkspaceBinding`，再载入快照并回放 journal 尾部；跨项目恢复被 `require_session_project()` 拒绝，中断任务标记为 `interrupted`，未回答的 `InteractionRequest` 保持待处理，模型流失败产生的 assistant 草稿不会进入恢复状态。
+- Task 11 已扩展 plain CLI 的 `/new`、`/sessions`、`/resume`、`/rename`、`/archive`、`/clear`、`/status` 和 `--new`、`--resume`、`--continue`；用户消息在调用模型前写 journal，任务终止后写 journal 并更新快照，journal 失败停止当前交互，快照失败则保留 journal 并明确警告。
 
 ## 尚未完成
 
-- Task 11：项目/会话隔离、SessionJournal、快照和恢复；
 - Task 12：权限模式、简洁审批、Plan 版本批准和 ask_user；
 - Task 13：ApplicationRunner、LiveEventBus、InteractionBroker 和 Shell 主动取消；
 - Task 14：Textual TUI、会话选择、状态侧栏和 plain 后备；
@@ -189,10 +193,19 @@
 - Task 10 Ruff：Windows 解释器仍未安装 Ruff，按约束未安装或升级依赖；仓库现有 WSL `.venv/bin/ruff check` 对 16 个受影响源码与测试文件检查通过，结果为 `All checks passed!`。格式检查首次只报告 2 个本任务文件需要机械格式化，执行现有 Ruff formatter 后复核为 `16 files already formatted`。
 - Task 10 contract 仅收集检查：`python -m pytest tests/contract/test_deepseek_api.py tests/contract/test_live_agent_e2e.py -m contract --collect-only -q` 退出码为 0，结果为 `12 tests collected in 0.15s`；没有执行测试、读取 Key、联网或产生费用。
 - Task 10 差异检查：`git diff --check` 退出码为 0，只输出本机 Git 的 LF 转 CRLF 提示；真实 DeepSeek 流式、thinking、工具调用和真实 Agent E2E 均未运行。
+- Task 11 路径 TDD RED：`python -m pytest tests/unit/test_persistence_paths.py -q` 首次在收集阶段因 `coding_agent.persistence.paths` 不存在而失败；实现 XDG、显式根和稳定项目摘要后为 `10 passed in 0.17s`。
+- Task 11 journal TDD RED：`python -m pytest tests/unit/test_session_journal.py -q` 首次在收集阶段因 `coding_agent.persistence.journal` 不存在而失败；实现严格事件、连续序号、半条尾记录与 fsync 后为 `9 passed in 0.33s`。
+- Task 11 store TDD RED：持久化仓库测试先于实现编写；首轮最小实现运行时 9 项在 Windows 均因完整项目摘要、session UUID 和长临时文件名组合超过常见 MAX_PATH 而失败，实测临时路径长度为 273。保留完整项目摘要，只把临时文件名缩短为随机 12 位后为 `9 passed in 0.94s`。
+- Task 11 CLI/恢复 TDD RED：`python -m pytest tests/integration/test_session_recovery.py -q` 首次结果为 `6 failed, 1 passed in 1.58s`，明确证明 `InteractiveSession` 尚未接受 SessionStore 且 parser 不识别三个会话参数；接入生命周期和恢复入口后原 7 项为 `7 passed in 0.92s`，随后补充跨项目集成节点并单独得到 `1 passed in 0.26s`。
+- Task 11 Windows 最终单元测试：`python -m pytest tests/unit/test_persistence_paths.py tests/unit/test_session_journal.py tests/unit/test_session_store.py -q` 退出码为 0，最终结果为 `29 passed in 1.18s`；8 个明确恢复节点退出码为 0，最终结果为 `8 passed in 1.03s`；现有 `tests/integration/test_cli_session.py` 定向文件回归为 `6 passed in 0.28s`，5 个 SessionState/Task 9 元数据节点为 `5 passed in 0.11s`。
+- Task 11 WSL Python 3.11 最终复核：三个持久化单元文件和 8 个明确恢复节点共同退出码为 0，最终结果为 `37 passed in 2.61s`；没有运行完整集成目录。
+- Task 11 Ruff：Windows Python 仍未安装 Ruff，按约束未安装或升级依赖；复用仓库现有 WSL `.venv/bin/ruff check` 检查 10 个受影响源码与测试文件，首轮准确报告 2 处超长行、1 个未使用导入和 1 处导入顺序，机械修正和 formatter 后最终退出码为 0，结果为 `All checks passed!`；`ruff format --check` 最终为 `10 files already formatted`。
+- Task 11 恢复边界复核 RED：新增伪造 snapshot 工作区节点后得到 `1 failed`，证明 metadata 虽已绑定当前项目但 `SessionState.workspace_root` 尚未二次校验；恢复时复用严格状态绑定校验后同一节点为 `1 passed in 0.18s`。
+- Task 11 最终静态与审计：受影响源码和测试的 `python -m compileall -q` 退出码为 0；`git diff --check` 退出码为 0，仅输出本机 LF 转 CRLF 提示。新增持久化源码和测试的 Key/Bearer 模式扫描无命中；`.env` 继续由 `.gitignore:81` 忽略，Git 未跟踪 `.env`、`.pyc`、`__pycache__`、pytest/ruff 缓存，状态仅包含 Task 11 预期文件。
 
 ## 尚未运行的较重测试
 
-Task 8 曾运行默认排除 contract 的全量 pytest 与覆盖率；Task 9 和 Task 10 按审批边界只运行受影响单元测试、7 个明确的 Controller 集成节点和受影响 Ruff，没有重新运行全量 pytest、完整集成文件或目录、覆盖率、真实 DeepSeek 协议及 Agent/CLI E2E，也没有安装或升级依赖、运行人工终端验证或在新建干净环境中复核 README 安装路径。这些较重操作仍需单独授权，其中真实 API 测试会联网并产生少量费用。
+Task 8 曾运行默认排除 contract 的全量 pytest 与覆盖率；Task 9 至 Task 11 按审批边界只运行受影响单元测试、明确的 Controller/恢复集成节点、一个 6 项旧 CLI 回归文件和受影响 Ruff，没有重新运行全量 pytest、整个集成目录、覆盖率、真实 DeepSeek 协议及 Agent/CLI E2E，也没有安装或升级依赖、运行人工终端验证或在新建干净环境中复核 README 安装路径。这些较重操作仍需单独授权，其中真实 API 测试会联网并产生少量费用。
 
 ## 已知风险
 
@@ -207,7 +220,7 @@ Task 8 曾运行默认排除 contract 的全量 pytest 与覆盖率；Task 9 和
 - 严格 Bash 会把未处理的顺序命令或管道失败视为整体失败，包括上游因 SIGPIPE 退出的管道；确需容忍时必须使用 `if`、`&&` 或 `||` 等条件结构显式表达；
 - Controller 和 Provider 使用线程安全 token 在 chunk 边界协作取消，并在观察到取消时关闭 SDK 流；若底层网络迭代器长时间阻塞在下一个 chunk，立即抢占仍取决于 Python 和 SDK；
 - 上下文估算使用字符数，不是厂商精确 token 计算；强制内容超限时会可靠终止而不是继续调用模型；
-- 完整消息、任务摘要和结构化事件只保存在当前进程内，退出后不能恢复，ConsoleEventSink 也不提供持久日志；
+- Task 11 已能恢复完整 SessionState、journal 尾部和待处理交互，但 Controller 内部的权限决策、修改性工具意图/结果等全部关键事实尚未统一接入 SessionJournal；该持久化门和 `persistence_ambiguous` 停止语义按计划在 Task 12、Task 13 与 Task 15 汇合，当前不得宣称已覆盖工具副作用歧义恢复。
 - 迭代二范围横跨 Provider、会话、权限和 TUI，必须遵循 Task 9 至 Task 15 的依赖顺序；Textual 安装、真实 API 和完整集成仍需要用户另行授权；
 - 视频演示存在模型输出波动，需要提前固定简短场景并演练。
 
@@ -219,7 +232,7 @@ Task 8 曾运行默认排除 contract 的全量 pytest 与覆盖率；Task 9 和
 
 ## 下一项具体任务
 
-Task 10 达到当前计划的代码与轻量验证门槛后，下一项为 `docs/superpowers/plans/2026-08-29-iteration-2-reliable-workbench.md` 中的 Task 11：先为项目 ID、XDG 状态目录、多会话隔离、journal 尾部损坏/序号和原子快照写失败测试，再实现 SessionJournal、SessionStore 和恢复入口。Task 11 不应在 Task 10 获得单独 commit 处理前提前实施；commit 和 push 仍需分别获得明确授权。
+Task 11 的独立提交完成后，下一项为 `docs/superpowers/plans/2026-08-29-iteration-2-reliable-workbench.md` 中的 Task 12：先为三种权限模式、硬拒绝、简洁预览、文件变化失效、Plan 结构版本审批和 ask_user 恢复写失败测试，再实现 PermissionGate、InteractionBroker 与等待式交互。Task 12 的 commit 和后续 push 仍需分别获得明确授权。
 
 ## 更新规则
 
