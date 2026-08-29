@@ -12,8 +12,10 @@ from coding_agent.agent.termination import (
     TerminationPolicy,
     TerminationReason,
 )
+from coding_agent.cancellation import CancellationToken
 from coding_agent.context.manager import ConversationManager
-from coding_agent.models.base import ModelProvider
+from coding_agent.models.base import ModelProvider, ModelProviderError, collect_response
+from coding_agent.models.streaming import ModelStreamEvent
 from coding_agent.models.types import AgentPhase, JsonValue, Message, MessageRole, ToolCall
 from coding_agent.observability.events import (
     AgentEvent,
@@ -74,7 +76,7 @@ class AgentController:
         self.plan_manager = PlanManager(state)
         self._register_control_tools()
         self._machine = AgentStateMachine(AgentPhase.INITIALIZING)
-        self._cancel_requested = False
+        self._cancellation_token = CancellationToken()
         self._files_changed: list[str] = []
         self._verification_commands: list[str] = []
         self._verification_results: list[str] = []
@@ -87,7 +89,7 @@ class AgentController:
         self.runtime.registry.register(FinishTaskTool())
 
     def cancel(self) -> None:
-        self._cancel_requested = True
+        self._cancellation_token.cancel()
 
     def run_task(self, task: str) -> TaskReport:
         try:
@@ -140,9 +142,12 @@ class AgentController:
             )
             model_started_at = time.monotonic()
             try:
-                response = self.provider.complete(
+                response = collect_response(
+                    self.provider,
                     context,
                     self.runtime.schemas(),
+                    cancellation_token=self._cancellation_token,
+                    on_event=self._emit_model_stream_event,
                 )
             except KeyboardInterrupt:
                 self._emit(
@@ -162,6 +167,12 @@ class AgentController:
                         "error_type": type(exc).__name__,
                     },
                 )
+                if self._cancellation_token.cancelled or (
+                    isinstance(exc, ModelProviderError) and exc.error_type == "cancelled"
+                ):
+                    return self._terminate(
+                        TerminationDecision.stop(TerminationReason.USER_CANCELLED)
+                    )
                 return self._terminate(self.termination_policy.model_failure(str(exc)))
 
             self._emit(
@@ -281,7 +292,7 @@ class AgentController:
         decision = self.termination_policy.evaluate(
             self.state,
             iterations=self.state.iteration_count,
-            cancel_requested=self._cancel_requested,
+            cancel_requested=self._cancellation_token.cancelled,
         )
         if not include_iteration_limit and decision.reason is TerminationReason.MAX_ITERATIONS:
             return TerminationDecision.continue_running()
@@ -306,7 +317,7 @@ class AgentController:
         }:
             self._transition(target)
         if decision.reason is TerminationReason.USER_CANCELLED:
-            self._cancel_requested = False
+            self._cancellation_token = CancellationToken()
         return TaskReport(
             stop_reason=decision.reason or TerminationReason.INTERNAL_ERROR,
             iterations=self.state.iteration_count,
@@ -398,6 +409,9 @@ class AgentController:
                 data=data,
             ),
         )
+
+    def _emit_model_stream_event(self, event: ModelStreamEvent) -> None:
+        self._emit(EventKind.MODEL_STREAM_EVENT, event.to_dict())
 
     @staticmethod
     def _completion_rejection(

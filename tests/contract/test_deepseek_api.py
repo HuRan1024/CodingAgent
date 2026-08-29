@@ -6,18 +6,107 @@ import os
 
 import pytest
 
+from coding_agent.cancellation import CancellationToken
 from coding_agent.config import AgentConfig
 from coding_agent.models.deepseek import DeepSeekProvider
+from coding_agent.models.streaming import ModelStreamAssembler, ModelStreamEventKind
 from coding_agent.models.types import Message, MessageRole
 from coding_agent.tools.control import FinishTaskTool, UpdatePlanTool
 
 pytestmark = pytest.mark.contract
 
 
-def _live_provider() -> DeepSeekProvider:
+def _live_provider(*, thinking_enabled: bool = False) -> DeepSeekProvider:
     if not os.environ.get("DEEPSEEK_API_KEY", "").strip():
         pytest.skip("DEEPSEEK_API_KEY is not set")
-    return DeepSeekProvider.from_config(AgentConfig.from_env())
+    return DeepSeekProvider.from_config(
+        AgentConfig.from_env(),
+        thinking_enabled=thinking_enabled,
+    )
+
+
+def test_deepseek_streams_text_finish_and_usage_events() -> None:
+    events = list(
+        _live_provider().stream(
+            [Message(role=MessageRole.USER, content="Reply with exactly: streamed-pong")],
+            [],
+            CancellationToken(),
+        )
+    )
+
+    assert any(event.kind is ModelStreamEventKind.TEXT_DELTA for event in events)
+    assert sum(event.kind is ModelStreamEventKind.FINISH for event in events) == 1
+    assert sum(event.kind is ModelStreamEventKind.USAGE for event in events) == 1
+    assembler = ModelStreamAssembler()
+    for event in events:
+        assembler.accept(event)
+    response = assembler.finish()
+    assert response.message.content is not None
+    assert response.message.content.strip() == "streamed-pong"
+    assert response.usage.total_tokens > 0
+
+
+def test_deepseek_thinking_stream_returns_replayable_reasoning() -> None:
+    provider = _live_provider(thinking_enabled=True)
+    response = provider.complete(
+        [
+            Message(
+                role=MessageRole.USER,
+                content="Think briefly, then reply with exactly: reasoning-pong",
+            )
+        ],
+        [],
+    )
+
+    assert response.message.reasoning_content
+    follow_up = provider.complete(
+        [
+            Message(role=MessageRole.USER, content="Start a two-turn check."),
+            response.message,
+            Message(role=MessageRole.USER, content="Reply with exactly: replay-pong"),
+        ],
+        [],
+    )
+    assert follow_up.message.content is not None
+    assert follow_up.message.content.strip() == "replay-pong"
+
+
+def test_deepseek_streams_and_assembles_a_tool_call() -> None:
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "echo",
+                "description": "Echo a supplied value",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"value": {"type": "string"}},
+                    "required": ["value"],
+                    "additionalProperties": False,
+                },
+            },
+        }
+    ]
+    assembler = ModelStreamAssembler()
+    for event in _live_provider().stream(
+        [
+            Message(
+                role=MessageRole.USER,
+                content=(
+                    "Use echo once with value 'stream-contract'. "
+                    "Do not answer without calling the function."
+                ),
+            )
+        ],
+        tools,
+        CancellationToken(),
+    ):
+        assembler.accept(event)
+
+    response = assembler.finish()
+    assert len(response.message.tool_calls) == 1
+    assert response.message.tool_calls[0].name == "echo"
+    assert response.message.tool_calls[0].arguments == {"value": "stream-contract"}
 
 
 def test_deepseek_returns_a_plain_assistant_message() -> None:

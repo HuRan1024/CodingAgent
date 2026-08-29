@@ -6,7 +6,7 @@ import json
 import os
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -15,11 +15,13 @@ import pytest
 from tests.support.demo_projects import demo_project_path, prepare_demo_project
 
 from coding_agent.agent.controller import AgentController, TaskReport
+from coding_agent.cancellation import CancellationToken
 from coding_agent.config import AgentConfig
 from coding_agent.context.manager import ConversationManager
 from coding_agent.models.base import ModelProvider, ToolSchema
 from coding_agent.models.deepseek import DeepSeekProvider
-from coding_agent.models.types import Message, MessageRole, ModelResponse
+from coding_agent.models.streaming import ModelStreamEvent
+from coding_agent.models.types import Message, MessageRole
 from coding_agent.observability.events import RecordingEventSink
 from coding_agent.session import SessionState
 from coding_agent.tools.base import ToolLimits
@@ -51,13 +53,14 @@ class RecordingProvider:
         self.inner = inner
         self.requests: list[list[Message]] = []
 
-    def complete(
+    def stream(
         self,
         messages: Sequence[Message],
         tools: Sequence[ToolSchema],
-    ) -> ModelResponse:
+        cancellation_token: CancellationToken,
+    ) -> Iterator[ModelStreamEvent]:
         self.requests.append([Message.from_dict(message.to_dict()) for message in messages])
-        return self.inner.complete(messages, tools)
+        yield from self.inner.stream(messages, tools, cancellation_token)
 
 
 def _live_config() -> AgentConfig:

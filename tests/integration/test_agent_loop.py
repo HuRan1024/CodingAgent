@@ -3,8 +3,18 @@ from collections.abc import Mapping
 
 from coding_agent.agent.controller import AgentController, LoopStopReason
 from coding_agent.agent.termination import TerminationPolicy, TerminationReason
+from coding_agent.cancellation import CancellationToken
 from coding_agent.context.manager import ConversationManager
+from coding_agent.models.base import ModelProviderError
 from coding_agent.models.fake import FakeModelProvider
+from coding_agent.models.streaming import (
+    finish_event,
+    reasoning_delta,
+    text_delta,
+    tool_delta,
+    tool_start,
+    usage_event,
+)
 from coding_agent.models.types import (
     AgentPhase,
     JsonValue,
@@ -111,12 +121,33 @@ class InterruptOnceProvider:
         self.calls = 0
         self.requests: list[list[Message]] = []
 
-    def complete(self, messages, tools):
+    def stream(self, messages, tools, cancellation_token):
         self.requests.append([Message.from_dict(message.to_dict()) for message in messages])
         self.calls += 1
         if self.calls == 1:
             raise KeyboardInterrupt
-        return self.response
+        if self.response.message.content is not None:
+            yield text_delta(self.response.message.content)
+        yield finish_event(self.response.finish_reason)
+        yield usage_event(self.response.usage)
+
+
+class FailingAfterDeltaProvider:
+    def stream(self, messages, tools, cancellation_token):
+        yield text_delta("partial draft")
+        raise ModelProviderError("server_error", retryable=True)
+
+
+class CancellingAfterDeltaProvider:
+    def stream(
+        self,
+        messages,
+        tools,
+        cancellation_token: CancellationToken,
+    ):
+        yield text_delta("partial draft")
+        cancellation_token.cancel()
+        raise ModelProviderError("cancelled", retryable=False)
 
 
 def _response(message: Message) -> ModelResponse:
@@ -433,6 +464,113 @@ def test_plain_assistant_text_never_reports_success(tmp_path) -> None:
     assert report.succeeded is False
     assert report.final_text == "all done"
     assert state.phase is AgentPhase.FAILED
+
+
+def test_controller_emits_stream_deltas_and_commits_only_assembled_message(tmp_path) -> None:
+    sink = RecordingEventSink()
+    controller, _, _, state = _controller(
+        tmp_path,
+        [
+            [
+                reasoning_delta("reasoning"),
+                text_delta("streamed "),
+                text_delta("answer"),
+                finish_event("stop"),
+                usage_event(UsageInfo(prompt_tokens=3, completion_tokens=2, total_tokens=5)),
+            ]
+        ],
+        event_sink=sink,
+    )
+
+    report = controller.run_task("stream response")
+
+    assert report.stop_reason is TerminationReason.ASSISTANT_RESPONSE
+    assert report.final_text == "streamed answer"
+    assistant_messages = [
+        message for message in state.messages if message.role is MessageRole.ASSISTANT
+    ]
+    assert len(assistant_messages) == 1
+    assert assistant_messages[0].reasoning_content == "reasoning"
+    stream_events = [
+        event for event in sink.events if event["kind"] == EventKind.MODEL_STREAM_EVENT.value
+    ]
+    assert [event["data"]["kind"] for event in stream_events] == [
+        "reasoning_delta",
+        "text_delta",
+        "text_delta",
+        "finish",
+        "usage",
+    ]
+
+
+def test_controller_executes_two_interleaved_streamed_tool_calls(tmp_path) -> None:
+    controller, _, tool, state = _controller(
+        tmp_path,
+        [
+            _response(
+                Message(
+                    role=MessageRole.ASSISTANT,
+                    content=None,
+                    tool_calls=[_plan_call()],
+                )
+            ),
+            [
+                tool_start(index=0, call_id="call-1", name="echo"),
+                tool_delta(index=0, arguments_delta='{"value":"first"}'),
+                tool_start(index=1, call_id="call-2", name="echo"),
+                tool_delta(index=1, arguments_delta='{"value":'),
+                tool_delta(index=1, arguments_delta='"second"}'),
+                finish_event("tool_calls"),
+            ],
+            [text_delta("done"), finish_event("stop")],
+        ],
+    )
+
+    report = controller.run_task("call both tools")
+
+    assert report.stop_reason is TerminationReason.ASSISTANT_RESPONSE
+    assert tool.values == ["first", "second"]
+    assistant = next(
+        message
+        for message in state.messages
+        if message.role is MessageRole.ASSISTANT
+        and [call.name for call in message.tool_calls] == ["echo", "echo"]
+    )
+    assert [call.id for call in assistant.tool_calls] == ["call-1", "call-2"]
+
+
+def test_controller_discards_partial_message_when_stream_fails(tmp_path) -> None:
+    registry = ToolRegistry()
+    registry.register(OrderedEchoTool())
+    state = SessionState.new(tmp_path)
+    controller = AgentController(
+        provider=FailingAfterDeltaProvider(),
+        runtime=ToolRuntime(registry, ToolContext.new(tmp_path)),
+        state=state,
+    )
+
+    report = controller.run_task("stream failure")
+
+    assert report.stop_reason is TerminationReason.MODEL_FAILURE
+    assert [message.role for message in state.messages] == [MessageRole.USER]
+    assert all("partial draft" not in (message.content or "") for message in state.messages)
+
+
+def test_controller_cancels_stream_without_committing_partial_message(tmp_path) -> None:
+    registry = ToolRegistry()
+    registry.register(OrderedEchoTool())
+    state = SessionState.new(tmp_path)
+    controller = AgentController(
+        provider=CancellingAfterDeltaProvider(),
+        runtime=ToolRuntime(registry, ToolContext.new(tmp_path)),
+        state=state,
+    )
+
+    report = controller.run_task("cancel stream")
+
+    assert report.stop_reason is TerminationReason.USER_CANCELLED
+    assert [message.role for message in state.messages] == [MessageRole.USER]
+    assert state.phase is AgentPhase.CANCELLED
 
 
 def test_agent_cancel_stops_without_calling_model(tmp_path) -> None:

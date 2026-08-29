@@ -122,6 +122,7 @@ def _clone_message(message: Message) -> Message:
 
 def _estimate_message(message: Message) -> int:
     size = len(message.role.value) + len(message.content or "")
+    size += len(message.reasoning_content or "")
     size += len(message.tool_call_id or "")
     for call in message.tool_calls:
         size += len(call.id) + len(call.name)

@@ -33,6 +33,7 @@ class EventKind(StrEnum):
     CONTEXT_BUILT = "context_built"
     STATE_TRANSITION = "state_transition"
     MODEL_CALL_STARTED = "model_call_started"
+    MODEL_STREAM_EVENT = "model_stream_event"
     MODEL_CALL_COMPLETED = "model_call_completed"
     MODEL_CALL_FAILED = "model_call_failed"
     MODEL_RETRY = "model_retry"

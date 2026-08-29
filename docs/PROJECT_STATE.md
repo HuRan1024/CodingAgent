@@ -11,7 +11,7 @@
 
 ## 当前里程碑
 
-迭代一已经结束：Task 1 至 Task 7 的可靠 Agent 闭环、需求追踪和演示场景已完成代码与对应验证，Task 8 的全仓格式、Ruff、默认离线 pytest、覆盖率、compileall、差异和凭据/产物门禁已通过。迭代二“可靠交互工作台”的需求、架构决策和 Task 9 至 Task 15 实施顺序已于 2026 年 8 月 29 日确认并写入文档；Task 9 的严格领域契约和对应离线单元测试已完成，尚未提交，Task 10 至 Task 15 尚未实施。干净环境安装路径、视频与最终 `README.txt` 按用户决定留到迭代二之后的最终交付阶段。
+迭代一已经结束：Task 1 至 Task 7 的可靠 Agent 闭环、需求追踪和演示场景已完成代码与对应验证，Task 8 的全仓格式、Ruff、默认离线 pytest、覆盖率、compileall、差异和凭据/产物门禁已通过。迭代二“可靠交互工作台”的需求、架构决策和 Task 9 至 Task 15 实施顺序已于 2026 年 8 月 29 日确认并写入文档；Task 9 的严格领域契约已提交，Task 10 的完整流式 Provider、严格聚合、Controller 增量事件和取消边界已完成代码与轻量离线验证、尚未提交，Task 11 至 Task 15 尚未实施。干净环境安装路径、视频与最终 `README.txt` 按用户决定留到迭代二之后的最终交付阶段。
 
 ## 当前仓库状态
 
@@ -86,10 +86,14 @@
 - Task 9 已实现线程安全且幂等的 `CancellationToken`，并定义文本、reasoning、工具开始、工具参数、usage 和 finish 六类严格 `ModelStreamEvent`；事件只保存项目自有类型和 JSON 可序列化字段。
 - Task 9 已定义 `ProjectMetadata`、`SessionMetadata`、`WorkspaceBinding` 和 `ContextCheckpoint`；会话 ID/checkpoint ID 使用规范 UUID，checkpoint 校验事件序号范围，会话元数据保留后续 rename/archive 所需标题和归档状态，工作区绑定当前只接受 `shared`。
 - Task 9 已定义 `PermissionMode`、`PermissionDecision`、`InteractionRequest`、`InteractionDecision` 和不依赖 CLI/Textual 的 `InteractionPort`；项目恢复边界可通过 `require_session_project()` 拒绝跨项目会话绑定。
+- Task 10 已把 `ModelProvider` 切换为接收 `CancellationToken` 的 stream-first 协议，并提供只消费同一事件流的共享 `collect_response()`；FakeProvider 既接受确定性事件序列，也把旧 `ModelResponse` 转成相同流式路径。
+- Task 10 已实现严格 `ModelStreamAssembler`：分离聚合文本、reasoning 和交错多工具参数，只在 finish 后解析 JSON 并构造完整响应；重复 finish、finish 后普通事件、工具索引断裂、缺失 start、非法或非对象参数、重复 usage、空流及取消均产生明确且不可重试的内部错误。
+- Task 10 已把 DeepSeek 改为 `stream=True` 和 usage 尾块协议，SDK chunk 立即转换为项目自有事件；支持可配置但默认关闭的 thinking、assistant reasoning 回放、多工具增量、流关闭和重试边界，有效文本/reasoning/工具参数增量出现后不再重试。
+- Task 10 已让 Controller 直接聚合 Provider 事件并向 EventSink 发送严格可序列化的 `model_stream_event`；仅在 assembler 成功后追加 assistant 消息，流失败或取消不会保存草稿，取消后 Controller 仍可复用。ConversationManager 现把 reasoning 计入字符预算，并继续把 assistant reasoning、工具调用及对应结果作为同一原子组选择或省略。
+- Task 10 已新增真实 DeepSeek 文本流、thinking/reasoning 回放和流式工具调用契约节点，并把真实 Agent E2E 的记录包装器迁移到 stream-first 协议；这些真实节点仅写入，未在本任务运行。
 
 ## 尚未完成
 
-- Task 10：完整流式 Provider、assembler、取消和 reasoning 回传；
 - Task 11：项目/会话隔离、SessionJournal、快照和恢复；
 - Task 12：权限模式、简洁审批、Plan 版本批准和 ask_user；
 - Task 13：ApplicationRunner、LiveEventBus、InteractionBroker 和 Shell 主动取消；
@@ -177,10 +181,18 @@
 - Task 9 会话生命周期字段补充 RED：只运行新增标题/归档节点得到 `1 failed, 2 passed`，失败原因为 `SessionMetadata.new()` 尚不接受 `title`；最小实现后同一命令为 `3 passed in 0.08s`。
 - Task 9 最终针对性测试：`python -m pytest tests/unit/test_types.py tests/unit/test_streaming_types.py tests/unit/test_iteration2_types.py -q` 使用 Windows Python 3.11，退出码为 0，结果为 `65 passed in 0.24s`。
 - Task 9 Ruff：Windows `python -m ruff check ...` 因该解释器未安装 Ruff 退出码为 1，未安装或升级依赖；改用仓库现有 WSL `.venv/bin/ruff check` 对同一受影响文件集合检查，退出码为 0，结果为 `All checks passed!`；同一文件集合的 `.venv/bin/ruff format --check` 退出码为 0，结果为 `8 files already formatted`。
+- Task 10 assembler TDD RED：`python -m pytest tests/unit/test_stream_assembler.py -q` 首次因 `ModelStreamAssembler` 不存在在收集阶段失败；实现严格聚合后同一文件为 `11 passed in 0.08s`。
+- Task 10 Provider TDD RED：Fake/DeepSeek 两个单元测试文件首次为 `12 failed, 9 passed in 1.13s`，失败分别证明 Fake 尚不接受事件序列、Provider 尚无 stream 协议、DeepSeek 仍使用非流式响应且不能配置 thinking；最小实现后为 `21 passed in 0.14s`。
+- Task 10 Controller/上下文 TDD RED：reasoning 原子预算及四个流式 Controller 节点首次为 `4 failed, 1 passed in 1.08s`，明确暴露 reasoning 未计入预算、缺少 stream 事件、Controller 未消费流和取消被误判为模型失败；实现后相同边界均通过。
+- Task 10 Windows 最终针对性单元测试：`python -m pytest tests/unit/test_stream_assembler.py tests/unit/test_deepseek_provider.py tests/unit/test_fake_provider.py tests/unit/test_context_manager.py -q` 退出码为 0，结果为 `43 passed in 0.20s`；7 个明确的 Controller 流式文本、多工具、失败、取消及兼容回归节点退出码为 0，结果为 `7 passed in 0.28s`。
+- Task 10 WSL Python 3.11 最终复核：相同四个单元测试文件退出码为 0，结果为 `43 passed in 1.70s`；7 个明确集成节点退出码为 0，结果为 `7 passed in 1.17s`，没有运行完整集成文件或目录。
+- Task 10 Ruff：Windows 解释器仍未安装 Ruff，按约束未安装或升级依赖；仓库现有 WSL `.venv/bin/ruff check` 对 16 个受影响源码与测试文件检查通过，结果为 `All checks passed!`。格式检查首次只报告 2 个本任务文件需要机械格式化，执行现有 Ruff formatter 后复核为 `16 files already formatted`。
+- Task 10 contract 仅收集检查：`python -m pytest tests/contract/test_deepseek_api.py tests/contract/test_live_agent_e2e.py -m contract --collect-only -q` 退出码为 0，结果为 `12 tests collected in 0.15s`；没有执行测试、读取 Key、联网或产生费用。
+- Task 10 差异检查：`git diff --check` 退出码为 0，只输出本机 Git 的 LF 转 CRLF 提示；真实 DeepSeek 流式、thinking、工具调用和真实 Agent E2E 均未运行。
 
 ## 尚未运行的较重测试
 
-Task 8 曾运行默认排除 contract 的全量 pytest 与覆盖率；Task 9 按审批边界只运行三个领域类型单元测试文件和受影响 Ruff，没有重新运行全量 pytest、完整集成、覆盖率、九个真实 DeepSeek 协议及 Agent/CLI contract 节点，也没有安装或升级依赖、运行端到端/人工终端验证或在新建干净环境中复核 README 安装路径。这些较重操作仍需单独授权，其中真实 API 测试会联网并产生少量费用。
+Task 8 曾运行默认排除 contract 的全量 pytest 与覆盖率；Task 9 和 Task 10 按审批边界只运行受影响单元测试、7 个明确的 Controller 集成节点和受影响 Ruff，没有重新运行全量 pytest、完整集成文件或目录、覆盖率、真实 DeepSeek 协议及 Agent/CLI E2E，也没有安装或升级依赖、运行人工终端验证或在新建干净环境中复核 README 安装路径。这些较重操作仍需单独授权，其中真实 API 测试会联网并产生少量费用。
 
 ## 已知风险
 
@@ -188,13 +200,12 @@ Task 8 曾运行默认排除 contract 的全量 pytest 与覆盖率；Task 9 按
 - WSL 系统默认 Python 仍为 3.8.10，项目验证必须显式使用 uv 管理的 Python 3.11 或仓库 `.venv`；
 - WSL 中原有 GitLab APT 软件源签名已过期，未来执行 `apt-get update` 会出现警告，但不影响当前 uv 环境；
 - DeepSeek 普通文本和单次工具调用已通过真实契约测试；多工具调用、错误响应和重试行为仍只由本地替身覆盖；
-- `Message` 现在可以严格保存 `reasoning_content`，但当前 DeepSeekProvider 仍显式关闭思考模式，尚未解析、流式聚合或按工具调用协议回传该字段；
-- 当前 DeepSeekProvider 仍是同步 `complete(stream=False)`，迭代二流式接口只是已确认目标，尚未实现；
+- DeepSeek thinking 已可通过 Provider 构造或 `from_config(..., thinking_enabled=True)` 显式开启但默认关闭；Task 10 没有扩展全局配置或 CLI 开关，真实流式、thinking/reasoning 回放和工具调用协议仍待单独授权验证；
 - Bash 子进程不是完整沙箱，必须准确说明安全边界；
 - CommandPolicy 只识别明确危险模式，未识别 Shell 命令理论上仍可访问工作区外资源；
 - 当前验证证据按工具类型和结构化结果识别，并不解析任意命令语义；退出码为 0 只能证明该命令成功执行，不能单独证明任务逻辑正确；
 - 严格 Bash 会把未处理的顺序命令或管道失败视为整体失败，包括上游因 SIGPIPE 退出的管道；确需容忍时必须使用 `if`、`&&` 或 `||` 等条件结构显式表达；
-- Controller 能把 KeyboardInterrupt 映射为用户取消，但同步 Provider 调用期间能否立即抢占正在进行的网络请求仍取决于 Python 和底层 SDK；
+- Controller 和 Provider 使用线程安全 token 在 chunk 边界协作取消，并在观察到取消时关闭 SDK 流；若底层网络迭代器长时间阻塞在下一个 chunk，立即抢占仍取决于 Python 和 SDK；
 - 上下文估算使用字符数，不是厂商精确 token 计算；强制内容超限时会可靠终止而不是继续调用模型；
 - 完整消息、任务摘要和结构化事件只保存在当前进程内，退出后不能恢复，ConsoleEventSink 也不提供持久日志；
 - 迭代二范围横跨 Provider、会话、权限和 TUI，必须遵循 Task 9 至 Task 15 的依赖顺序；Textual 安装、真实 API 和完整集成仍需要用户另行授权；
@@ -208,7 +219,7 @@ Task 8 曾运行默认排除 contract 的全量 pytest 与覆盖率；Task 9 按
 
 ## 下一项具体任务
 
-Task 9 达到当前计划的代码与轻量验证门槛后，下一项为 `docs/superpowers/plans/2026-08-29-iteration-2-reliable-workbench.md` 中的 Task 10：先为跨 chunk 文本、reasoning、多工具、usage、非法流和取消写失败测试，再实现完整流式 Provider 与 assembler。Task 10 不应在 Task 9 获得单独 commit 处理前提前实施；commit 和 push 仍需分别获得明确授权。
+Task 10 达到当前计划的代码与轻量验证门槛后，下一项为 `docs/superpowers/plans/2026-08-29-iteration-2-reliable-workbench.md` 中的 Task 11：先为项目 ID、XDG 状态目录、多会话隔离、journal 尾部损坏/序号和原子快照写失败测试，再实现 SessionJournal、SessionStore 和恢复入口。Task 11 不应在 Task 10 获得单独 commit 处理前提前实施；commit 和 push 仍需分别获得明确授权。
 
 ## 更新规则
 

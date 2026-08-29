@@ -4,18 +4,27 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any, cast
 
+from coding_agent.cancellation import CancellationToken
 from coding_agent.config import AgentConfig
-from coding_agent.models.base import ModelProviderError, ToolSchema
-from coding_agent.models.types import (
-    Message,
-    MessageRole,
-    ModelResponse,
-    ToolCall,
-    UsageInfo,
+from coding_agent.models.base import (
+    ModelProviderError,
+    ToolSchema,
+    collect_response,
 )
+from coding_agent.models.streaming import (
+    ModelStreamEvent,
+    ModelStreamEventKind,
+    finish_event,
+    reasoning_delta,
+    text_delta,
+    tool_delta,
+    tool_start,
+    usage_event,
+)
+from coding_agent.models.types import Message, MessageRole, ModelResponse, UsageInfo
 from coding_agent.observability.events import (
     AgentEvent,
     EventKind,
@@ -37,6 +46,7 @@ class DeepSeekProvider:
         model: str,
         *,
         max_attempts: int = 3,
+        thinking_enabled: bool = False,
         sleep: Callable[[float], object] = time.sleep,
         event_sink: EventSink | None = None,
     ) -> None:
@@ -44,9 +54,12 @@ class DeepSeekProvider:
             raise ValueError("model must not be empty")
         if type(max_attempts) is not int or max_attempts <= 0:
             raise ValueError("max_attempts must be a positive integer")
+        if type(thinking_enabled) is not bool:
+            raise TypeError("thinking_enabled must be bool")
         self._client = client
         self._model = model.strip()
         self._max_attempts = max_attempts
+        self._thinking_enabled = thinking_enabled
         self._sleep = sleep
         self._event_sink = event_sink or NullEventSink()
 
@@ -55,6 +68,7 @@ class DeepSeekProvider:
         cls,
         config: AgentConfig,
         *,
+        thinking_enabled: bool = False,
         event_sink: EventSink | None = None,
     ) -> DeepSeekProvider:
         try:
@@ -64,6 +78,7 @@ class DeepSeekProvider:
         return cls(
             client=OpenAI(api_key=config.api_key, base_url=config.base_url),
             model=config.model,
+            thinking_enabled=thinking_enabled,
             event_sink=event_sink,
         )
 
@@ -72,23 +87,60 @@ class DeepSeekProvider:
         messages: Sequence[Message],
         tools: Sequence[ToolSchema],
     ) -> ModelResponse:
+        return collect_response(self, messages, tools)
+
+    def stream(
+        self,
+        messages: Sequence[Message],
+        tools: Sequence[ToolSchema],
+        cancellation_token: CancellationToken,
+    ) -> Iterator[ModelStreamEvent]:
+        if not isinstance(cancellation_token, CancellationToken):
+            raise TypeError("cancellation_token must be CancellationToken")
         request = {
             "model": self._model,
             "messages": [_to_api_message(message) for message in messages],
             "tools": list(tools),
-            "stream": False,
-            "extra_body": {"thinking": {"type": "disabled"}},
+            "stream": True,
+            "stream_options": {"include_usage": True},
+            "extra_body": {
+                "thinking": {"type": "enabled" if self._thinking_enabled else "disabled"}
+            },
         }
-        raw_response: object | None = None
         for attempt in range(1, self._max_attempts + 1):
+            raw_stream: object | None = None
+            progress_started = False
+            pending_events: list[ModelStreamEvent] = []
+            tool_calls: dict[int, tuple[str, str]] = {}
             try:
+                if cancellation_token.cancelled:
+                    raise ModelProviderError("cancelled", retryable=False)
                 client = cast(Any, self._client)
                 completions = client.chat.completions
-                raw_response = completions.create(**request)
-                break
+                raw_stream = completions.create(**request)
+                for chunk in raw_stream:
+                    if cancellation_token.cancelled:
+                        raise ModelProviderError("cancelled", retryable=False)
+                    for event in _parse_stream_chunk(chunk, tool_calls):
+                        is_progress = event.kind in {
+                            ModelStreamEventKind.TEXT_DELTA,
+                            ModelStreamEventKind.REASONING_DELTA,
+                            ModelStreamEventKind.TOOL_CALL_DELTA,
+                        }
+                        if not progress_started and not is_progress:
+                            pending_events.append(event)
+                            continue
+                        if not progress_started:
+                            progress_started = True
+                            yield from pending_events
+                            pending_events.clear()
+                        yield event
+                yield from pending_events
+                return
             except Exception as exc:
-                error = _map_client_error(exc)
-                if not error.retryable or attempt == self._max_attempts:
+                _close_stream(raw_stream)
+                error = exc if isinstance(exc, ModelProviderError) else _map_client_error(exc)
+                if progress_started or not error.retryable or attempt == self._max_attempts:
                     raise error from exc
                 delay_seconds = 0.5 * (2 ** (attempt - 1))
                 emit_safely(
@@ -108,9 +160,7 @@ class DeepSeekProvider:
                     ),
                 )
                 self._sleep(delay_seconds)
-        if raw_response is None:  # pragma: no cover - guarded by the loop above
-            raise ModelProviderError("internal_error", retryable=False)
-        return _parse_chat_completion(raw_response)
+        raise ModelProviderError("internal_error", retryable=False)  # pragma: no cover
 
 
 def _to_api_message(message: Message) -> dict[str, Any]:
@@ -135,59 +185,116 @@ def _to_api_message(message: Message) -> dict[str, Any]:
             }
             for call in message.tool_calls
         ]
+    if message.role is MessageRole.ASSISTANT and message.reasoning_content is not None:
+        api_message["reasoning_content"] = message.reasoning_content
     if message.role is MessageRole.TOOL:
         api_message["tool_call_id"] = message.tool_call_id
     return api_message
 
 
-def _parse_chat_completion(raw: object) -> ModelResponse:
+def _parse_stream_chunk(
+    raw: object,
+    tool_calls: dict[int, tuple[str, str]],
+) -> list[ModelStreamEvent]:
     try:
-        raw_completion = cast(Any, raw)
-        choices = raw_completion.choices
-        if not isinstance(choices, list) or not choices:
-            raise TypeError("choices must be a non-empty list")
-        choice = choices[0]
-        raw_message = choice.message
-        raw_tool_calls = getattr(raw_message, "tool_calls", None) or []
-        if not isinstance(raw_tool_calls, list):
-            raise TypeError("tool_calls must be a list")
-        tool_calls = [_parse_tool_call(call) for call in raw_tool_calls]
-        usage = raw_completion.usage
-        return ModelResponse(
-            message=Message(
-                role=MessageRole.ASSISTANT,
-                content=raw_message.content,
-                tool_calls=tool_calls,
-            ),
-            finish_reason=choice.finish_reason,
-            usage=UsageInfo(
-                prompt_tokens=usage.prompt_tokens,
-                completion_tokens=usage.completion_tokens,
-                total_tokens=usage.total_tokens,
-            ),
-        )
+        chunk = cast(Any, raw)
+        choices = chunk.choices
+        usage = chunk.usage
+        if not isinstance(choices, list) or len(choices) > 1:
+            raise TypeError("choices must be a list containing at most one item")
+        events: list[ModelStreamEvent] = []
+        if choices:
+            choice = choices[0]
+            delta = choice.delta
+            content = getattr(delta, "content", None)
+            reasoning = getattr(delta, "reasoning_content", None)
+            raw_tool_calls = getattr(delta, "tool_calls", None) or []
+            if content is not None and not isinstance(content, str):
+                raise TypeError("content delta must be a string")
+            if reasoning is not None and not isinstance(reasoning, str):
+                raise TypeError("reasoning delta must be a string")
+            if content:
+                events.append(text_delta(content))
+            if reasoning:
+                events.append(reasoning_delta(reasoning))
+            if not isinstance(raw_tool_calls, list):
+                raise TypeError("tool_calls must be a list")
+            for raw_call in raw_tool_calls:
+                events.extend(_parse_stream_tool_call(raw_call, tool_calls))
+            finish_reason = choice.finish_reason
+            if finish_reason is not None:
+                if not isinstance(finish_reason, str):
+                    raise TypeError("finish_reason must be a string")
+                events.append(finish_event(finish_reason))
+        if usage is not None:
+            events.append(
+                usage_event(
+                    UsageInfo(
+                        prompt_tokens=usage.prompt_tokens,
+                        completion_tokens=usage.completion_tokens,
+                        total_tokens=usage.total_tokens,
+                    )
+                )
+            )
+        if not choices and usage is None:
+            raise TypeError("stream chunk must contain a choice or usage")
+        return events
     except ModelProviderError:
         raise
     except (AttributeError, TypeError, ValueError) as exc:
         raise ModelProviderError("invalid_response", retryable=False) from exc
 
 
-def _parse_tool_call(raw: object) -> ToolCall:
+def _parse_stream_tool_call(
+    raw: object,
+    tool_calls: dict[int, tuple[str, str]],
+) -> list[ModelStreamEvent]:
     try:
         raw_call = cast(Any, raw)
+        index = raw_call.index
+        if type(index) is not int or index < 0:
+            raise TypeError("tool call index must be a non-negative integer")
         if getattr(raw_call, "type", "function") != "function":
             raise TypeError("unsupported tool call type")
         function = raw_call.function
-        arguments = json.loads(function.arguments)
-        if not isinstance(arguments, dict):
-            raise TypeError("tool arguments must be a JSON object")
-        return ToolCall(
-            id=raw_call.id,
-            name=function.name,
-            arguments=arguments,
-        )
-    except (AttributeError, json.JSONDecodeError, TypeError, ValueError) as exc:
+        call_id = getattr(raw_call, "id", None)
+        name = getattr(function, "name", None)
+        arguments = getattr(function, "arguments", None)
+        events: list[ModelStreamEvent] = []
+        existing = tool_calls.get(index)
+        if existing is None:
+            if not isinstance(call_id, str) or not call_id.strip():
+                raise TypeError("first tool call chunk must include id")
+            if not isinstance(name, str) or not name.strip():
+                raise TypeError("first tool call chunk must include name")
+            tool_calls[index] = (call_id, name)
+            events.append(tool_start(index=index, call_id=call_id, name=name))
+        else:
+            if call_id is not None and call_id != existing[0]:
+                raise TypeError("tool call id changed during stream")
+            if name is not None and name != existing[1]:
+                raise TypeError("tool call name changed during stream")
+        if arguments is not None:
+            if not isinstance(arguments, str):
+                raise TypeError("tool call arguments delta must be a string")
+            if arguments:
+                events.append(tool_delta(index=index, arguments_delta=arguments))
+        return events
+    except ModelProviderError:
+        raise
+    except (AttributeError, TypeError, ValueError) as exc:
         raise ModelProviderError("invalid_response", retryable=False) from exc
+
+
+def _close_stream(raw_stream: object | None) -> None:
+    if raw_stream is None:
+        return
+    close = getattr(raw_stream, "close", None)
+    if callable(close):
+        try:
+            close()
+        except Exception:
+            pass
 
 
 def _map_client_error(exc: Exception) -> ModelProviderError:

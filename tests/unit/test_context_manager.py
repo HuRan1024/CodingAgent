@@ -85,7 +85,12 @@ def test_context_selects_assistant_tool_call_and_results_as_one_group() -> None:
     state.messages.extend(
         [
             Message(role=MessageRole.USER, content="current task"),
-            Message(role=MessageRole.ASSISTANT, content=None, tool_calls=[call]),
+            Message(
+                role=MessageRole.ASSISTANT,
+                content=None,
+                reasoning_content="R" * 200,
+                tool_calls=[call],
+            ),
             Message(
                 role=MessageRole.TOOL,
                 content='{"success":true,"data":{"text":"contents"}}',
@@ -95,8 +100,8 @@ def test_context_selects_assistant_tool_call_and_results_as_one_group() -> None:
     )
     state.active_task_start_index = 0
 
-    included = ConversationManager(max_context_chars=500).build_context(state)
-    omitted = ConversationManager(max_context_chars=80).build_context(state)
+    included = ConversationManager(max_context_chars=600).build_context(state)
+    omitted = ConversationManager(max_context_chars=180).build_context(state)
 
     assert [message.role for message in included] == [
         MessageRole.USER,
@@ -104,6 +109,7 @@ def test_context_selects_assistant_tool_call_and_results_as_one_group() -> None:
         MessageRole.TOOL,
     ]
     assert [message.role for message in omitted] == [MessageRole.USER]
+    assert included[1].reasoning_content == "R" * 200
 
 
 def test_context_truncates_tool_copy_with_head_tail_metadata() -> None:

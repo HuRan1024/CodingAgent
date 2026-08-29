@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
+from coding_agent.cancellation import CancellationToken
 from coding_agent.models.types import JsonValue, Message, ModelResponse
+
+if TYPE_CHECKING:
+    from coding_agent.models.streaming import ModelStreamEvent
 
 ToolSchema = dict[str, JsonValue]
 
@@ -41,8 +45,35 @@ class ModelRequest:
 
 
 class ModelProvider(Protocol):
-    def complete(
+    def stream(
         self,
         messages: Sequence[Message],
         tools: Sequence[ToolSchema],
-    ) -> ModelResponse: ...
+        cancellation_token: CancellationToken,
+    ) -> Iterator[ModelStreamEvent]: ...
+
+
+def collect_response(
+    provider: ModelProvider,
+    messages: Sequence[Message],
+    tools: Sequence[ToolSchema],
+    *,
+    cancellation_token: CancellationToken | None = None,
+    on_event: Callable[[ModelStreamEvent], object] | None = None,
+) -> ModelResponse:
+    """Collect exactly one provider stream into a validated response."""
+
+    from coding_agent.models.streaming import ModelStreamAssembler
+
+    token = cancellation_token or CancellationToken()
+    assembler = ModelStreamAssembler()
+    if token.cancelled:
+        assembler.cancel()
+        return assembler.finish()
+    for event in provider.stream(messages, tools, token):
+        assembler.accept(event)
+        if on_event is not None:
+            on_event(event)
+        if token.cancelled:
+            assembler.cancel()
+    return assembler.finish()

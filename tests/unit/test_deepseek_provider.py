@@ -5,9 +5,11 @@ from types import SimpleNamespace
 
 import pytest
 
+from coding_agent.cancellation import CancellationToken
 from coding_agent.models.base import ModelProviderError
 from coding_agent.models.deepseek import DeepSeekProvider
-from coding_agent.models.types import Message, MessageRole, ToolCall
+from coding_agent.models.streaming import ModelStreamEventKind
+from coding_agent.models.types import Message, MessageRole, ToolCall, UsageInfo
 from coding_agent.observability.events import EventKind, RecordingEventSink
 
 
@@ -47,8 +49,9 @@ class APIConnectionError(Exception):
     pass
 
 
-def _tool_call(call_id: str, name: str, arguments: str) -> SimpleNamespace:
+def _tool_call(index: int, call_id: str, name: str, arguments: str) -> SimpleNamespace:
     return SimpleNamespace(
+        index=index,
         id=call_id,
         type="function",
         function=SimpleNamespace(name=name, arguments=arguments),
@@ -60,19 +63,116 @@ def _response(
     content: str | None,
     tool_calls: list[SimpleNamespace] | None = None,
     finish_reason: str | None = "stop",
-) -> SimpleNamespace:
+) -> list[SimpleNamespace]:
+    chunks = [
+        SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    delta=SimpleNamespace(
+                        content=content,
+                        reasoning_content=None,
+                        tool_calls=tool_calls,
+                    ),
+                    finish_reason=None,
+                )
+            ],
+            usage=None,
+        ),
+        SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    delta=SimpleNamespace(
+                        content=None,
+                        reasoning_content=None,
+                        tool_calls=None,
+                    ),
+                    finish_reason=finish_reason,
+                )
+            ],
+            usage=None,
+        ),
+        SimpleNamespace(
+            choices=[],
+            usage=SimpleNamespace(
+                prompt_tokens=11,
+                completion_tokens=7,
+                total_tokens=18,
+            ),
+        ),
+    ]
+    return chunks
+
+
+def _reasoning_response() -> list[SimpleNamespace]:
+    return [
+        SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    delta=SimpleNamespace(
+                        content=None,
+                        reasoning_content="private reasoning",
+                        tool_calls=None,
+                    ),
+                    finish_reason=None,
+                )
+            ],
+            usage=None,
+        ),
+        SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    delta=SimpleNamespace(
+                        content="answer",
+                        reasoning_content=None,
+                        tool_calls=None,
+                    ),
+                    finish_reason="stop",
+                )
+            ],
+            usage=None,
+        ),
+        SimpleNamespace(
+            choices=[],
+            usage=SimpleNamespace(
+                prompt_tokens=4,
+                completion_tokens=2,
+                total_tokens=6,
+            ),
+        ),
+    ]
+
+
+class ExplodingStream:
+    def __init__(self, first_chunk: SimpleNamespace, error: Exception) -> None:
+        self._outcomes = iter((first_chunk, error))
+        self.closed = False
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        outcome = next(self._outcomes)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def _content_chunk(content: str) -> SimpleNamespace:
     return SimpleNamespace(
         choices=[
             SimpleNamespace(
-                message=SimpleNamespace(content=content, tool_calls=tool_calls),
-                finish_reason=finish_reason,
+                delta=SimpleNamespace(
+                    content=content,
+                    reasoning_content=None,
+                    tool_calls=None,
+                ),
+                finish_reason=None,
             )
         ],
-        usage=SimpleNamespace(
-            prompt_tokens=11,
-            completion_tokens=7,
-            total_tokens=18,
-        ),
+        usage=None,
     )
 
 
@@ -130,7 +230,8 @@ def test_provider_serializes_internal_messages_and_disables_thinking() -> None:
                 {"role": "tool", "content": "contents", "tool_call_id": "call-1"},
             ],
             "tools": tools,
-            "stream": False,
+            "stream": True,
+            "stream_options": {"include_usage": True},
             "extra_body": {"thinking": {"type": "disabled"}},
         }
     ]
@@ -161,8 +262,8 @@ def test_provider_parses_multiple_tool_calls() -> None:
             _response(
                 content=None,
                 tool_calls=[
-                    _tool_call("call-1", "read_file", '{"path":"README.md"}'),
-                    _tool_call("call-2", "run_command", '{"command":"pytest -q"}'),
+                    _tool_call(0, "call-1", "read_file", '{"path":"README.md"}'),
+                    _tool_call(1, "call-2", "run_command", '{"command":"pytest -q"}'),
                 ],
                 finish_reason="tool_calls",
             )
@@ -185,7 +286,7 @@ def test_provider_rejects_tool_arguments_that_are_not_json_objects(arguments: st
         client=RecordingClient(
             _response(
                 content=None,
-                tool_calls=[_tool_call("call-1", "read_file", arguments)],
+                tool_calls=[_tool_call(0, "call-1", "read_file", arguments)],
                 finish_reason="tool_calls",
             )
         ),
@@ -317,3 +418,85 @@ def test_provider_stops_after_three_recoverable_attempts() -> None:
     assert caught.value.retryable is True
     assert len(client.completions.requests) == 3
     assert delays == [0.5, 1.0]
+
+
+def test_provider_streams_reasoning_text_finish_and_usage() -> None:
+    provider = DeepSeekProvider(
+        client=RecordingClient(_reasoning_response()),
+        model="deepseek-v4-flash",
+    )
+
+    events = list(
+        provider.stream(
+            [Message(role=MessageRole.USER, content="think")],
+            [],
+            CancellationToken(),
+        )
+    )
+
+    assert [event.kind for event in events] == [
+        ModelStreamEventKind.REASONING_DELTA,
+        ModelStreamEventKind.TEXT_DELTA,
+        ModelStreamEventKind.FINISH,
+        ModelStreamEventKind.USAGE,
+    ]
+    assert events[0].delta == "private reasoning"
+    assert events[1].delta == "answer"
+    assert events[-1].usage == UsageInfo(prompt_tokens=4, completion_tokens=2, total_tokens=6)
+
+
+def test_provider_replays_reasoning_and_can_enable_thinking() -> None:
+    client = RecordingClient(_response(content="done"))
+    provider = DeepSeekProvider(
+        client=client,
+        model="deepseek-v4-flash",
+        thinking_enabled=True,
+    )
+    assistant = Message(
+        role=MessageRole.ASSISTANT,
+        content=None,
+        reasoning_content="reasoning to replay",
+        tool_calls=[ToolCall(id="call-1", name="read_file", arguments={"path": "README.md"})],
+    )
+
+    provider.complete([assistant], [])
+
+    request = client.completions.requests[0]
+    assert request["extra_body"] == {"thinking": {"type": "enabled"}}
+    assert request["messages"][0]["reasoning_content"] == "reasoning to replay"
+
+
+def test_provider_does_not_retry_failure_after_valid_delta() -> None:
+    stream = ExplodingStream(_content_chunk("partial"), StubApiError(503))
+    client = RecordingClient(stream, _response(content="must-not-run"))
+    delays: list[float] = []
+    provider = DeepSeekProvider(
+        client=client,
+        model="deepseek-v4-flash",
+        sleep=delays.append,
+    )
+
+    with pytest.raises(ModelProviderError) as caught:
+        list(provider.stream([], [], CancellationToken()))
+
+    assert caught.value.error_type == "server_error"
+    assert len(client.completions.requests) == 1
+    assert delays == []
+
+
+def test_provider_closes_stream_when_cancelled() -> None:
+    stream = ExplodingStream(_content_chunk("partial"), _content_chunk("unused"))
+    provider = DeepSeekProvider(
+        client=RecordingClient(stream),
+        model="deepseek-v4-flash",
+    )
+    token = CancellationToken()
+    events = provider.stream([], [], token)
+
+    assert next(events).delta == "partial"
+    token.cancel()
+    with pytest.raises(ModelProviderError) as caught:
+        next(events)
+
+    assert caught.value.error_type == "cancelled"
+    assert stream.closed is True
