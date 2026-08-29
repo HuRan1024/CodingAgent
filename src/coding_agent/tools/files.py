@@ -38,13 +38,9 @@ def _path_schema(default: str | None = None) -> dict[str, JsonValue]:
 
 def _require_file(path: Path, display_path: str) -> None:
     if not path.exists():
-        raise ToolExecutionError(
-            "file_not_found", "file does not exist", {"path": display_path}
-        )
+        raise ToolExecutionError("file_not_found", "file does not exist", {"path": display_path})
     if not path.is_file():
-        raise ToolExecutionError(
-            "not_a_file", "path is not a file", {"path": display_path}
-        )
+        raise ToolExecutionError("not_a_file", "path is not a file", {"path": display_path})
 
 
 def _read_utf8(path: Path, display_path: str) -> str:
@@ -91,9 +87,7 @@ def _atomic_write(path: Path, content: str) -> None:
             temporary_name = temporary.name
         os.replace(temporary_name, path)
     except OSError as exc:
-        raise ToolExecutionError(
-            "file_error", "could not write file", {"path": str(path)}
-        ) from exc
+        raise ToolExecutionError("file_error", "could not write file", {"path": str(path)}) from exc
     finally:
         if temporary_name is not None:
             try:
@@ -112,13 +106,9 @@ class ListDirectoryTool:
         ),
     )
 
-    def run(
-        self, arguments: Mapping[str, JsonValue], context: ToolContext
-    ) -> ToolOutcome:
+    def run(self, arguments: Mapping[str, JsonValue], context: ToolContext) -> ToolOutcome:
         display_path = str(arguments.get("path", "."))
-        path = WorkspacePolicy(context.workspace_root).resolve(
-            display_path, must_exist=True
-        )
+        path = WorkspacePolicy(context.workspace_root).resolve(display_path, must_exist=True)
         if not path.is_dir():
             raise ToolExecutionError(
                 "not_a_directory", "path is not a directory", {"path": display_path}
@@ -128,13 +118,7 @@ class ListDirectoryTool:
         data = [
             {
                 "name": entry.name,
-                "type": (
-                    "directory"
-                    if entry.is_dir()
-                    else "file"
-                    if entry.is_file()
-                    else "other"
-                ),
+                "type": ("directory" if entry.is_dir() else "file" if entry.is_file() else "other"),
             }
             for entry in entries[:maximum]
         ]
@@ -154,17 +138,11 @@ class ReadFileTool:
         parameters=_object_schema({"path": _path_schema()}, ["path"]),
     )
 
-    def run(
-        self, arguments: Mapping[str, JsonValue], context: ToolContext
-    ) -> ToolOutcome:
+    def run(self, arguments: Mapping[str, JsonValue], context: ToolContext) -> ToolOutcome:
         display_path = str(arguments["path"])
-        path = WorkspacePolicy(context.workspace_root).resolve(
-            display_path, must_exist=True
-        )
+        path = WorkspacePolicy(context.workspace_root).resolve(display_path, must_exist=True)
         content = _read_utf8(path, display_path)
-        bounded, truncated = _truncate_head_tail(
-            content, context.limits.max_file_read_chars
-        )
+        bounded, truncated = _truncate_head_tail(content, context.limits.max_file_read_chars)
         return ToolOutcome(
             data={"content": bounded},
             metadata={"truncated": truncated, "original_chars": len(content)},
@@ -181,9 +159,7 @@ class SearchTextTool:
         ),
     )
 
-    def run(
-        self, arguments: Mapping[str, JsonValue], context: ToolContext
-    ) -> ToolOutcome:
+    def run(self, arguments: Mapping[str, JsonValue], context: ToolContext) -> ToolOutcome:
         query = str(arguments["query"])
         display_path = str(arguments.get("path", "."))
         policy = WorkspacePolicy(context.workspace_root)
@@ -257,9 +233,7 @@ class WriteFileTool:
         ),
     )
 
-    def run(
-        self, arguments: Mapping[str, JsonValue], context: ToolContext
-    ) -> ToolOutcome:
+    def run(self, arguments: Mapping[str, JsonValue], context: ToolContext) -> ToolOutcome:
         display_path = str(arguments["path"])
         path = WorkspacePolicy(context.workspace_root).resolve(display_path)
         if path.exists() and not bool(arguments.get("overwrite", False)):
@@ -269,14 +243,10 @@ class WriteFileTool:
                 {"path": display_path},
             )
         if path.exists() and not path.is_file():
-            raise ToolExecutionError(
-                "not_a_file", "path is not a file", {"path": display_path}
-            )
+            raise ToolExecutionError("not_a_file", "path is not a file", {"path": display_path})
         content = str(arguments["content"])
         _atomic_write(path, content)
-        return ToolOutcome(
-            data={"path": display_path, "characters_written": len(content)}
-        )
+        return ToolOutcome(data={"path": display_path, "characters_written": len(content)})
 
 
 class ReplaceTextTool:
@@ -298,13 +268,9 @@ class ReplaceTextTool:
         ),
     )
 
-    def run(
-        self, arguments: Mapping[str, JsonValue], context: ToolContext
-    ) -> ToolOutcome:
+    def run(self, arguments: Mapping[str, JsonValue], context: ToolContext) -> ToolOutcome:
         display_path = str(arguments["path"])
-        path = WorkspacePolicy(context.workspace_root).resolve(
-            display_path, must_exist=True
-        )
+        path = WorkspacePolicy(context.workspace_root).resolve(display_path, must_exist=True)
         content = _read_utf8(path, display_path)
         old_text = str(arguments["old_text"])
         expected = int(arguments.get("expected_replacements", 1))

@@ -46,9 +46,7 @@ def _state_with_current_task() -> SessionState:
             Message(role=MessageRole.ASSISTANT, content=None, tool_calls=[failed_call]),
             Message(
                 role=MessageRole.TOOL,
-                content=(
-                    '{"success":false,"error":{"message":"latest-error"}}'
-                ),
+                content=('{"success":false,"error":{"message":"latest-error"}}'),
                 tool_call_id=failed_call.id,
             ),
         ]

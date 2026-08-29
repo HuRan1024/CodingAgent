@@ -85,9 +85,7 @@ def test_provider_serializes_internal_messages_and_disables_thinking() -> None:
         Message(
             role=MessageRole.ASSISTANT,
             content=None,
-            tool_calls=[
-                ToolCall(id="call-1", name="read_file", arguments={"path": "README.md"})
-            ],
+            tool_calls=[ToolCall(id="call-1", name="read_file", arguments={"path": "README.md"})],
         ),
         Message(role=MessageRole.TOOL, content="contents", tool_call_id="call-1"),
     ]

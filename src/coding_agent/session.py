@@ -40,22 +40,16 @@ class TaskSummary:
     limitations: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
-        self.user_request = _require_nonempty_string(
-            self.user_request, "TaskSummary.user_request"
-        )
+        self.user_request = _require_nonempty_string(self.user_request, "TaskSummary.user_request")
         self.result = _require_nonempty_string(self.result, "TaskSummary.result")
-        self.files_changed = _require_string_list(
-            self.files_changed, "TaskSummary.files_changed"
-        )
+        self.files_changed = _require_string_list(self.files_changed, "TaskSummary.files_changed")
         self.verification_commands = _require_string_list(
             self.verification_commands, "TaskSummary.verification_commands"
         )
         self.verification_results = _require_string_list(
             self.verification_results, "TaskSummary.verification_results"
         )
-        self.limitations = _require_string_list(
-            self.limitations, "TaskSummary.limitations"
-        )
+        self.limitations = _require_string_list(self.limitations, "TaskSummary.limitations")
 
     def to_dict(self) -> dict[str, JsonValue]:
         return {
@@ -106,9 +100,7 @@ class SessionState:
     active_task_start_index: int | None = None
 
     def __post_init__(self) -> None:
-        self.session_id = _require_nonempty_string(
-            self.session_id, "SessionState.session_id"
-        )
+        self.session_id = _require_nonempty_string(self.session_id, "SessionState.session_id")
         try:
             parsed_session_id = UUID(self.session_id)
         except ValueError as exc:
@@ -126,9 +118,7 @@ class SessionState:
         if not isinstance(self.task_summaries, list) or any(
             not isinstance(summary, TaskSummary) for summary in self.task_summaries
         ):
-            raise TypeError(
-                "SessionState.task_summaries must be a list of TaskSummary values"
-            )
+            raise TypeError("SessionState.task_summaries must be a list of TaskSummary values")
         if not isinstance(self.current_plan, list) or any(
             not isinstance(item, PlanItem) for item in self.current_plan
         ):
@@ -142,18 +132,12 @@ class SessionState:
         )
         if not isinstance(self.context_statistics, dict):
             raise TypeError("SessionState.context_statistics must be a dictionary")
-        _ensure_json_value(
-            self.context_statistics, "SessionState.context_statistics"
-        )
+        _ensure_json_value(self.context_statistics, "SessionState.context_statistics")
         if self.active_task_start_index is not None:
             if type(self.active_task_start_index) is not int:
-                raise TypeError(
-                    "SessionState.active_task_start_index must be an integer or None"
-                )
+                raise TypeError("SessionState.active_task_start_index must be an integer or None")
             if not 0 <= self.active_task_start_index <= len(self.messages):
-                raise ValueError(
-                    "SessionState.active_task_start_index must refer to messages"
-                )
+                raise ValueError("SessionState.active_task_start_index must refer to messages")
 
     @classmethod
     def new(

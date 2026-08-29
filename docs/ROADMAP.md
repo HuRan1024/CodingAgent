@@ -10,6 +10,8 @@
 
 **Spec:** `docs/ARCHITECTURE.md`
 
+**执行状态（2026-08-29）：** Task 1 至 Task 7 已完成实现与对应验证，Task 8 的离线质量门禁已通过；尚未完成干净环境安装复核、功能冻结、最终 `README.txt`、演示视频、最终提交推送和 ZIP 检查。实际验证结果、工作区状态与下一步仍以 `docs/PROJECT_STATE.md` 为准。
+
 ## Global Constraints
 
 - 不得使用任何 Agent 框架或服务端托管的代码执行、文件工具。
@@ -54,7 +56,7 @@ src/coding_agent/observability/events.py 结构化事件
 tests/unit/                           组件测试
 tests/integration/                    FakeModel 闭环测试
 tests/contract/                       显式选择的真实 API 测试
-examples/demo_project/                可重复演示项目
+tests/fixtures/demo_projects/happy_path/  不可变演示项目黄金基线
 ```
 
 ## 2. 每日里程碑
@@ -111,7 +113,7 @@ examples/demo_project/                可重复演示项目
 - Consumes: `docs/REQUIREMENTS.md` 和 `docs/ARCHITECTURE.md` 中的数据模型约束。
 - Produces: `MessageRole`、`PlanStatus`、`AgentPhase`、`Message`、`ToolCall`、`UsageInfo`、`ModelResponse`、`ToolError`、`ToolResult`、`PlanItem`、`SessionState` 及其严格的 `to_dict()` / `from_dict()` 边界。
 
-- [ ] **Step 1: 写内部类型的失败测试**
+- [x] **Step 1: 写内部类型的失败测试**
 
 ```python
 def test_session_state_round_trip_preserves_messages():
@@ -121,13 +123,13 @@ def test_session_state_round_trip_preserves_messages():
     assert restored == state
 ```
 
-- [ ] **Step 2: 运行针对性测试并确认因模块尚不存在而失败**
+- [x] **Step 2: 运行针对性测试并确认因模块尚不存在而失败**
 
 Run: `pytest tests/unit/test_types.py -q`
 
 Expected: FAIL，原因是 `coding_agent` 类型尚未定义，而不是测试收集配置错误。
 
-- [ ] **Step 3: 创建项目元数据和包入口**
+- [x] **Step 3: 创建项目元数据和包入口**
 
 ```toml
 [project]
@@ -139,7 +141,7 @@ dependencies = []
 
 第一阶段不声明尚不可用的 CLI 入口，也不提前加入 OpenAI 客户端；分别在 Task 6 和 Task 4 实际实现对应功能时添加。
 
-- [ ] **Step 4: 实现可序列化领域类型**
+- [x] **Step 4: 实现可序列化领域类型**
 
 ```python
 @dataclass(slots=True)
@@ -148,6 +150,7 @@ class Message:
     content: str | None
     tool_call_id: str | None = None
     tool_calls: list[ToolCall] = field(default_factory=list)
+
 
 @dataclass(slots=True)
 class SessionState:
@@ -161,7 +164,7 @@ class SessionState:
     consecutive_error_count: int = 0
 ```
 
-- [ ] **Step 5: 运行轻量测试和受影响文件 Ruff 检查**
+- [x] **Step 5: 运行轻量测试和受影响文件 Ruff 检查**
 
 Run: `pytest tests/unit/test_types.py -q`
 
@@ -169,7 +172,7 @@ Run: `ruff check src/coding_agent/models/types.py src/coding_agent/tools/base.py
 
 Expected: 测试通过且 Ruff 无错误。
 
-- [ ] **Step 6: 更新状态并请求 commit 授权**
+- [x] **Step 6: 更新状态并请求 commit 授权**
 
 更新 `docs/PROJECT_STATE.md`，汇报差异和测试结果。只有用户明确批准后，才执行建议提交：
 
@@ -197,7 +200,7 @@ git commit -m "初始化 Python 工程骨架与内部类型"
 - Consumes: Task 1 的 `Message`、`ModelResponse`、`ToolCall`、`ToolResult` 和 `SessionState`。
 - Produces: `ModelProvider.complete(messages, tools) -> ModelResponse`、`ToolRegistry.register(tool)`、`ToolRuntime.execute(call) -> ToolResult`、`AgentController.run_task(task) -> TaskReport`。
 
-- [ ] **Step 1: 写 FakeModel 请求记录测试**
+- [x] **Step 1: 写 FakeModel 请求记录测试**
 
 ```python
 def test_fake_provider_returns_responses_in_order():
@@ -207,7 +210,7 @@ def test_fake_provider_returns_responses_in_order():
     assert len(provider.requests) == 2
 ```
 
-- [ ] **Step 2: 写工具注册和未知工具失败测试**
+- [x] **Step 2: 写工具注册和未知工具失败测试**
 
 ```python
 def test_registry_rejects_unknown_tool():
@@ -217,7 +220,7 @@ def test_registry_rejects_unknown_tool():
     assert result.error.type == "unknown_tool"
 ```
 
-- [ ] **Step 3: 写最小闭环集成测试**
+- [x] **Step 3: 写最小闭环集成测试**
 
 ```python
 def test_agent_returns_tool_result_to_model():
@@ -232,13 +235,13 @@ def test_agent_returns_tool_result_to_model():
     assert provider.requests[1].messages[-1].role == "tool"
 ```
 
-- [ ] **Step 4: 运行测试并确认预期失败**
+- [x] **Step 4: 运行测试并确认预期失败**
 
 Run: `pytest tests/unit/test_fake_provider.py tests/unit/test_tool_registry.py tests/integration/test_agent_loop.py -q`
 
 Expected: FAIL，缺少 Provider、Registry 或 Controller 实现。
 
-- [ ] **Step 5: 实现最小接口和同步控制循环**
+- [x] **Step 5: 实现最小接口和同步控制循环**
 
 ```python
 class ModelProvider(Protocol):
@@ -247,6 +250,7 @@ class ModelProvider(Protocol):
         messages: Sequence[Message],
         tools: Sequence[dict[str, object]],
     ) -> ModelResponse: ...
+
 
 class AgentController:
     def run_task(self, task: str) -> TaskReport:
@@ -267,13 +271,13 @@ class AgentController:
 
 普通 assistant 文本只停止当前最小循环，不表示任务成功；正式成功必须等待 Task 5 的 `finish_task` 与验证证据校验。
 
-- [ ] **Step 6: 运行轻量测试和 Ruff 检查**
+- [x] **Step 6: 运行轻量测试和 Ruff 检查**
 
 Run: `pytest tests/unit/test_fake_provider.py tests/unit/test_tool_registry.py tests/integration/test_agent_loop.py -q`
 
 Run: `ruff check src/coding_agent/models src/coding_agent/tools/registry.py src/coding_agent/agent/controller.py tests/unit/test_tool_registry.py tests/integration/test_agent_loop.py`
 
-- [ ] **Step 7: 更新状态并请求 commit 授权**
+- [x] **Step 7: 更新状态并请求 commit 授权**
 
 建议提交信息：`实现确定性 FakeModel 与最小工具调用闭环`。提交和后续 push 必须分别获得用户确认。
 
@@ -295,7 +299,7 @@ Run: `ruff check src/coding_agent/models src/coding_agent/tools/registry.py src/
 - Consumes: Task 1 的 `ToolCall` / `ToolResult`，Task 2 的 ToolRegistry。
 - Produces: `WorkspacePolicy.resolve(path) -> Path`、`list_directory`、`read_file`、`search_text`、`write_file`、`replace_text`、`run_command`。
 
-- [ ] **Step 1: 写路径逃逸和符号链接测试**
+- [x] **Step 1: 写路径逃逸和符号链接测试**
 
 ```python
 def test_policy_rejects_parent_escape(tmp_path):
@@ -304,7 +308,7 @@ def test_policy_rejects_parent_escape(tmp_path):
         policy.resolve("../outside.txt")
 ```
 
-- [ ] **Step 2: 写精确替换行为测试**
+- [x] **Step 2: 写精确替换行为测试**
 
 ```python
 def test_replace_text_refuses_unexpected_match_count(tmp_path):
@@ -315,7 +319,7 @@ def test_replace_text_refuses_unexpected_match_count(tmp_path):
     assert target.read_text(encoding="utf-8") == "x = 1\nx = 1\n"
 ```
 
-- [ ] **Step 3: 写命令退出码、超时和截断测试**
+- [x] **Step 3: 写命令退出码、超时和截断测试**
 
 ```python
 def test_run_command_reports_nonzero_exit(shell_tool):
@@ -324,11 +328,11 @@ def test_run_command_reports_nonzero_exit(shell_tool):
     assert result.data["exit_code"] == 7
 ```
 
-- [ ] **Step 4: 运行三个单元测试文件并确认预期失败**
+- [x] **Step 4: 运行三个单元测试文件并确认预期失败**
 
 Run: `pytest tests/unit/test_tool_policy.py tests/unit/test_file_tools.py tests/unit/test_shell_tool.py -q`
 
-- [ ] **Step 5: 实现路径和风险策略**
+- [x] **Step 5: 实现路径和风险策略**
 
 ```python
 class WorkspacePolicy:
@@ -342,11 +346,11 @@ class WorkspacePolicy:
         return candidate
 ```
 
-- [ ] **Step 6: 实现文件工具及统一结果**
+- [x] **Step 6: 实现文件工具及统一结果**
 
 每个文件工具使用 `WorkspacePolicy`，显式指定 UTF-8，限制读取大小；`replace_text` 在替换次数不等于预期时不写文件。
 
-- [ ] **Step 7: 实现 Linux 进程组超时**
+- [x] **Step 7: 实现 Linux 进程组超时**
 
 ```python
 completed = subprocess.Popen(
@@ -361,13 +365,13 @@ completed = subprocess.Popen(
 
 超时时使用 `os.killpg` 终止进程组，并在 `ToolResult.metadata` 标记 `timed_out` 和 `truncated`。
 
-- [ ] **Step 8: 运行针对性轻量测试**
+- [x] **Step 8: 运行针对性轻量测试**
 
 Run: `pytest tests/unit/test_tool_policy.py tests/unit/test_file_tools.py tests/unit/test_shell_tool.py -q`
 
 如完整集成测试预计超过轻量边界，先向用户请求确认再执行。
 
-- [ ] **Step 9: 更新状态并请求 commit 授权**
+- [x] **Step 9: 更新状态并请求 commit 授权**
 
 建议提交信息：`实现受保护的文件与 Bash 工具运行时`。提交与 push 分别审批。
 
@@ -387,7 +391,7 @@ Run: `pytest tests/unit/test_tool_policy.py tests/unit/test_file_tools.py tests/
 - Consumes: `ModelProvider`、内部 Message / ModelResponse 和 Tool Schema。
 - Produces: `AgentConfig.from_env()`、`DeepSeekProvider.complete()` 及 DeepSeek 错误到内部错误的映射。
 
-- [ ] **Step 1: 写配置缺失和默认值测试**
+- [x] **Step 1: 写配置缺失和默认值测试**
 
 ```python
 def test_config_requires_api_key(monkeypatch):
@@ -396,15 +400,15 @@ def test_config_requires_api_key(monkeypatch):
         AgentConfig.from_env()
 ```
 
-- [ ] **Step 2: 写 SDK 响应解析测试**
+- [x] **Step 2: 写 SDK 响应解析测试**
 
 使用本地构造的响应替身，覆盖普通文本、tool calls、多个工具调用、非法参数、finish reason 和 usage；测试不得联网。
 
-- [ ] **Step 3: 运行本地 Provider 测试并确认预期失败**
+- [x] **Step 3: 运行本地 Provider 测试并确认预期失败**
 
 Run: `pytest tests/unit/test_config.py tests/unit/test_deepseek_provider.py -q`
 
-- [ ] **Step 4: 实现配置和 Provider**
+- [x] **Step 4: 实现配置和 Provider**
 
 ```python
 class DeepSeekProvider:
@@ -422,17 +426,17 @@ class DeepSeekProvider:
         return parse_chat_completion(raw)
 ```
 
-- [ ] **Step 5: 实现有限重试边界**
+- [x] **Step 5: 实现有限重试边界**
 
 只对明确可恢复的网络、限流和服务端错误重试，最多三次；认证、配置和响应协议错误不盲目重试。日志只记录错误类型和请求 ID，不记录认证内容。
 
-- [ ] **Step 6: 运行本地轻量测试和 Ruff**
+- [x] **Step 6: 运行本地轻量测试和 Ruff**
 
 Run: `pytest tests/unit/test_config.py tests/unit/test_deepseek_provider.py -q`
 
 Run: `ruff check src/coding_agent/config.py src/coding_agent/models/deepseek.py tests/unit/test_config.py tests/unit/test_deepseek_provider.py`
 
-- [ ] **Step 7: 请求真实 API 契约测试授权**
+- [x] **Step 7: 请求真实 API 契约测试授权**
 
 在请求中说明准确命令、模型名、预计少量 API 费用、联网行为和不修改项目文件。只有用户批准后运行：
 
@@ -440,7 +444,7 @@ Run: `ruff check src/coding_agent/config.py src/coding_agent/models/deepseek.py 
 pytest tests/contract/test_deepseek_api.py -q -m contract
 ```
 
-- [ ] **Step 8: 更新状态并请求 commit 授权**
+- [x] **Step 8: 更新状态并请求 commit 授权**
 
 建议提交信息：`接入 DeepSeek 模型提供商`。提交与 push 分别审批。
 
@@ -462,7 +466,7 @@ pytest tests/contract/test_deepseek_api.py -q -m contract
 - Consumes: SessionState、ToolRegistry 和 ToolResult。
 - Produces: `AgentPhase`、`PlanManager.update(items)`、`TerminationPolicy.evaluate(state) -> TerminationDecision`、`update_plan` 和 `finish_task`。
 
-- [ ] **Step 1: 写非法状态转换测试**
+- [x] **Step 1: 写非法状态转换测试**
 
 ```python
 def test_state_machine_rejects_planning_to_completed():
@@ -471,7 +475,7 @@ def test_state_machine_rejects_planning_to_completed():
         machine.transition_to(AgentPhase.COMPLETED)
 ```
 
-- [ ] **Step 2: 写无验证证据拒绝完成测试**
+- [x] **Step 2: 写无验证证据拒绝完成测试**
 
 ```python
 def test_finish_task_requires_completed_plan_and_evidence():
@@ -481,15 +485,15 @@ def test_finish_task_requires_completed_plan_and_evidence():
     assert decision.error_type == "completion_requirements_not_met"
 ```
 
-- [ ] **Step 3: 写最大轮数、连续错误和重复动作测试**
+- [x] **Step 3: 写最大轮数、连续错误和重复动作测试**
 
 每个测试只设置一个触发条件，并断言唯一终止原因。
 
-- [ ] **Step 4: 运行相关测试并确认预期失败**
+- [x] **Step 4: 运行相关测试并确认预期失败**
 
 Run: `pytest tests/unit/test_plan_manager.py tests/unit/test_termination.py tests/integration/test_agent_loop.py -q`
 
-- [ ] **Step 5: 实现计划与阶段类型**
+- [x] **Step 5: 实现计划与阶段类型**
 
 ```python
 class AgentPhase(StrEnum):
@@ -501,21 +505,21 @@ class AgentPhase(StrEnum):
     CANCELLED = "cancelled"
 ```
 
-- [ ] **Step 6: 实现控制工具和完成校验**
+- [x] **Step 6: 实现控制工具和完成校验**
 
 `update_plan` 校验 ID 唯一、状态合法且同时最多一个 `in_progress`；`finish_task` 接收 summary、verification 和 limitations，但只由 TerminationPolicy 决定是否成功。
 
-- [ ] **Step 7: 将状态机接入 Controller**
+- [x] **Step 7: 将状态机接入 Controller**
 
 每个任务先进入 PLANNING，必须获得有效计划后进入 EXECUTING；完成请求进入 VERIFYING，校验通过后进入 COMPLETED，失败证据回到 EXECUTING。
 
-- [ ] **Step 8: 运行针对性轻量测试**
+- [x] **Step 8: 运行针对性轻量测试**
 
 Run: `pytest tests/unit/test_plan_manager.py tests/unit/test_termination.py tests/integration/test_agent_loop.py -q`
 
 如果集成文件整体超过轻量边界，改为运行单个测试节点，完整集成测试另行请求批准。
 
-- [ ] **Step 9: 更新状态并请求 commit 授权**
+- [x] **Step 9: 更新状态并请求 commit 授权**
 
 建议提交信息：`实现规划执行验证状态机`。提交与 push 分别审批。
 
@@ -537,7 +541,7 @@ Run: `pytest tests/unit/test_plan_manager.py tests/unit/test_termination.py test
 - Consumes: SessionState、AgentController 和内部消息类型。
 - Produces: `ConversationManager.build_context(state) -> list[Message]`、`TaskSummary`、`EventSink.emit(event)` 和 `main()` CLI 入口。
 
-- [ ] **Step 1: 写上下文保留优先级测试**
+- [x] **Step 1: 写上下文保留优先级测试**
 
 ```python
 def test_context_keeps_task_plan_and_recent_error_under_budget():
@@ -549,11 +553,11 @@ def test_context_keeps_task_plan_and_recent_error_under_budget():
     assert "old verbose output" not in text
 ```
 
-- [ ] **Step 2: 写单次工具输出截断测试**
+- [x] **Step 2: 写单次工具输出截断测试**
 
 断言输出保留开头、结尾、原始长度和 `truncated=true`，完整事件记录仍可单独保留。
 
-- [ ] **Step 3: 写连续会话与 `/clear` 集成测试**
+- [x] **Step 3: 写连续会话与 `/clear` 集成测试**
 
 ```python
 def test_clear_removes_active_history_but_keeps_workspace(cli_session):
@@ -563,15 +567,15 @@ def test_clear_removes_active_history_but_keeps_workspace(cli_session):
     assert cli_session.state.workspace_root == cli_session.workspace_root
 ```
 
-- [ ] **Step 4: 运行测试并确认预期失败**
+- [x] **Step 4: 运行测试并确认预期失败**
 
 Run: `pytest tests/unit/test_context_manager.py tests/unit/test_events.py tests/integration/test_cli_session.py -q`
 
-- [ ] **Step 5: 实现确定性上下文构造**
+- [x] **Step 5: 实现确定性上下文构造**
 
 第一版使用保守字符或字节估算；达到预算的 70% 至 80% 时，依次裁剪旧工具细节、已完成任务交互和旧普通对话。系统约束、当前任务、当前计划和近期错误不得被自动删除。
 
-- [ ] **Step 6: 实现任务摘要和事件脱敏**
+- [x] **Step 6: 实现任务摘要和事件脱敏**
 
 ```python
 @dataclass(slots=True)
@@ -586,15 +590,15 @@ class TaskSummary:
 
 事件输出在序列化前移除认证头、API Key 配置字段和用户明确标记的敏感值。
 
-- [ ] **Step 7: 实现持续 CLI 命令**
+- [x] **Step 7: 实现持续 CLI 命令**
 
 CLI 至少支持 `/help`、`/clear` 和 `/exit`；EOF 和 Ctrl+C 应安全退出当前输入或任务，不损坏会话状态。
 
-- [ ] **Step 8: 运行针对性轻量测试**
+- [x] **Step 8: 运行针对性轻量测试**
 
 Run: `pytest tests/unit/test_context_manager.py tests/unit/test_events.py tests/integration/test_cli_session.py -q`
 
-- [ ] **Step 9: 更新状态并请求 commit 授权**
+- [x] **Step 9: 更新状态并请求 commit 授权**
 
 建议提交信息：`实现受限上下文与交互会话`。提交与 push 分别审批。
 
@@ -616,9 +620,11 @@ Run: `pytest tests/unit/test_context_manager.py tests/unit/test_events.py tests/
 - Consumes: Tasks 1 至 6 的完整本地 Agent。
 - Produces: 可重复的 FakeModel 集成场景、真实演示目标和需求到测试的证据映射。
 
-- [ ] **Step 1: 写失败后恢复的完整 FakeModel 场景**
+- [x] **Step 1: 写失败后恢复的完整 FakeModel 场景**
 
 响应序列必须明确包含计划、读取、修改、失败测试、再次修改、成功测试和 `finish_task`，并断言计划及验证证据。
+
+2026 年 8 月 28 日已使用真实临时工作区和默认工具运行时完成八轮确定性序列，并增加自动需求矩阵，校验全部必须需求的组件、正常路径及失败或边界路径测试引用。
 
 - [x] **Step 2: 创建最小演示项目**
 
@@ -646,7 +652,7 @@ pytest tests/integration -q
 
 只有实际通过的需求才从“计划中”改为“已实现”；未运行的真实 API 或端到端验证必须保留为未验证。
 
-- [ ] **Step 7: 更新状态并请求 commit 授权**
+- [x] **Step 7: 更新状态并请求 commit 授权**
 
 建议提交信息：`补充错误恢复与演示场景测试`。提交与 push 分别审批。
 
@@ -673,7 +679,7 @@ pytest tests/integration -q
 
 依赖安装和完整验证属于较重操作，先请求用户确认。记录 Python、操作系统、命令、耗时和结果。
 
-- [ ] **Step 2: 请求完整质量门禁授权**
+- [x] **Step 2: 请求完整质量门禁授权**
 
 获批后运行计划命令：
 
@@ -685,6 +691,8 @@ pytest --cov=src/coding_agent --cov-report=term-missing
 ```
 
 如果用户只批准其中部分命令，准确记录未运行部分，不推断整体通过。
+
+2026 年 8 月 28 日经用户授权完成：全仓格式和 Ruff 通过；默认离线 pytest 为 `200 passed, 9 deselected`；全量离线覆盖率为 91%；compileall、差异检查和凭据/产物审计均通过。真实 contract 未在本轮重跑。
 
 - [ ] **Step 3: 冻结功能并更新文档事实**
 

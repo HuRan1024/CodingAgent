@@ -53,8 +53,7 @@ class PlanManager:
     @property
     def is_complete(self) -> bool:
         return self.has_plan and all(
-            item.status is PlanStatus.COMPLETED
-            for item in self._state.current_plan
+            item.status is PlanStatus.COMPLETED for item in self._state.current_plan
         )
 
     @property
@@ -76,12 +75,8 @@ class PlanManager:
         identifiers = [item.id for item in candidate_snapshot]
         if len(set(identifiers)) != len(identifiers):
             raise PlanValidationError("plan item IDs must be unique")
-        if sum(
-            item.status is PlanStatus.IN_PROGRESS for item in candidate_snapshot
-        ) > 1:
-            raise PlanValidationError(
-                "plan may contain at most one in_progress item"
-            )
+        if sum(item.status is PlanStatus.IN_PROGRESS for item in candidate_snapshot) > 1:
+            raise PlanValidationError("plan may contain at most one in_progress item")
 
         current_by_id = {item.id: item for item in self._state.current_plan}
         candidate_by_id = {item.id: item for item in candidate_snapshot}
@@ -112,8 +107,7 @@ class PlanManager:
         )
         if removed_unfinished:
             raise PlanValidationError(
-                "cannot remove unfinished plan items: "
-                + ", ".join(removed_unfinished)
+                "cannot remove unfinished plan items: " + ", ".join(removed_unfinished)
             )
 
         self._state.current_plan = list(_snapshot(candidate_snapshot))

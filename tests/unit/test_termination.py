@@ -89,9 +89,9 @@ def test_update_plan_tool_updates_session_plan_through_runtime(tmp_path):
 
     assert result.success is True
     assert result.data == _plan_arguments("in_progress")
-    assert [item.to_dict() for item in state.current_plan] == _plan_arguments(
-        "in_progress"
-    )["items"]
+    assert [item.to_dict() for item in state.current_plan] == _plan_arguments("in_progress")[
+        "items"
+    ]
 
 
 def test_update_plan_tool_returns_structured_error_for_invalid_transition(tmp_path):
@@ -286,9 +286,7 @@ def test_successful_read_only_tools_count_as_verification(tmp_path, tool_name):
         ),
     ],
 )
-def test_nonqualifying_tool_results_do_not_count_as_verification(
-    tmp_path, call, result
-):
+def test_nonqualifying_tool_results_do_not_count_as_verification(tmp_path, call, result):
     state = _state_with_plan(tmp_path, PlanStatus.COMPLETED)
     policy = TerminationPolicy(clock=lambda: 10.0)
     policy.reset()
@@ -340,9 +338,7 @@ def test_successful_mutation_invalidates_earlier_verification(tmp_path):
         ),
     ],
 )
-def test_failed_verification_attempt_invalidates_earlier_evidence(
-    tmp_path, data, metadata
-):
+def test_failed_verification_attempt_invalidates_earlier_evidence(tmp_path, data, metadata):
     state = _state_with_plan(tmp_path, PlanStatus.COMPLETED)
     policy = TerminationPolicy(clock=lambda: 10.0)
     policy.reset()
@@ -463,12 +459,8 @@ def test_policy_detects_repeated_action_with_canonical_arguments(tmp_path):
     state = SessionState.new(tmp_path)
     policy = TerminationPolicy(repeated_action_limit=2, clock=lambda: 10.0)
     policy.reset()
-    policy.observe_action(
-        ToolCall(id="one", name="echo", arguments={"first": 1, "second": 2})
-    )
-    policy.observe_action(
-        ToolCall(id="two", name="echo", arguments={"second": 2, "first": 1})
-    )
+    policy.observe_action(ToolCall(id="one", name="echo", arguments={"first": 1, "second": 2}))
+    policy.observe_action(ToolCall(id="two", name="echo", arguments={"second": 2, "first": 1}))
 
     decision = policy.evaluate(state, iterations=1)
 

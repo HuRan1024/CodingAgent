@@ -66,9 +66,7 @@ def test_search_text_is_literal_case_sensitive_and_reports_skips(tmp_path: Path)
 
     assert result.success is True
     assert result.data == {
-        "matches": [
-            {"path": "a.txt", "line": 1, "column": 1, "text": "Needle [x]"}
-        ]
+        "matches": [{"path": "a.txt", "line": 1, "column": 1, "text": "Needle [x]"}]
     }
     assert result.metadata == {
         "truncated": True,

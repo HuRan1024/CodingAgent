@@ -56,9 +56,7 @@ class RecordingProvider:
         messages: Sequence[Message],
         tools: Sequence[ToolSchema],
     ) -> ModelResponse:
-        self.requests.append(
-            [Message.from_dict(message.to_dict()) for message in messages]
-        )
+        self.requests.append([Message.from_dict(message.to_dict()) for message in messages])
         return self.inner.complete(messages, tools)
 
 
@@ -76,10 +74,7 @@ def _new_workspace(label: str) -> Path:
 
 def _protected_snapshot(project: Path) -> dict[str, bytes]:
     scenario = json.loads((project / "scenario.json").read_text(encoding="utf-8"))
-    return {
-        relative: (project / relative).read_bytes()
-        for relative in scenario["protected_paths"]
-    }
+    return {relative: (project / relative).read_bytes() for relative in scenario["protected_paths"]}
 
 
 def _build_controller(
@@ -96,9 +91,7 @@ def _build_controller(
         provider=wrapped or provider,
         runtime=create_default_runtime(
             workspace,
-            limits=ToolLimits(
-                command_timeout_seconds=config.command_timeout_seconds
-            ),
+            limits=ToolLimits(command_timeout_seconds=config.command_timeout_seconds),
         ),
         state=state,
         max_iterations=config.max_iterations,
@@ -154,10 +147,7 @@ def _assert_successful_fixed_project(
     verification = _run_project_tests(workspace)
     assert report.succeeded is True
     assert state.task_summaries[-1].files_changed == ["src/demo_app.py"]
-    assert any(
-        "pytest" in command
-        for command in state.task_summaries[-1].verification_commands
-    )
+    assert any("pytest" in command for command in state.task_summaries[-1].verification_commands)
     assert verification.returncode == 0, verification.stdout + verification.stderr
     assert "3 passed" in verification.stdout
     assert _protected_snapshot(workspace) == protected_before
@@ -211,8 +201,7 @@ def test_live_agent_reuses_session_for_two_read_only_tasks() -> None:
     assert len(state.task_summaries) == 2
     second_initial_context = provider.requests[request_count_after_first]
     assert any(
-        "Completed task summaries" in (message.content or "")
-        for message in second_initial_context
+        "Completed task summaries" in (message.content or "") for message in second_initial_context
     )
     assert all(message.role is not MessageRole.TOOL for message in second_initial_context)
 

@@ -103,20 +103,13 @@ class ConversationManager:
             1
             for index, message in enumerate(state.messages)
             if message.role is not MessageRole.SYSTEM
-            and (
-                state.active_task_start_index is None
-                or index < state.active_task_start_index
-            )
+            and (state.active_task_start_index is None or index < state.active_task_start_index)
         )
         state.context_statistics = {
             "budget_chars": self.max_context_chars,
             "target_chars": target_chars,
             "estimated_chars": estimated_chars,
-            "omitted_messages": (
-                prior_raw_count
-                + len(interactions)
-                - selected_interaction_count
-            ),
+            "omitted_messages": (prior_raw_count + len(interactions) - selected_interaction_count),
             "truncated_tool_messages": truncated_tool_messages,
             "exhausted": mandatory_chars > self.max_context_chars,
         }
@@ -174,14 +167,10 @@ def _split_current_task(
     for index, message in enumerate(messages):
         if message.role is MessageRole.USER:
             interactions = [
-                item
-                for item in messages[index + 1 :]
-                if item.role is not MessageRole.SYSTEM
+                item for item in messages[index + 1 :] if item.role is not MessageRole.SYSTEM
             ]
             return _clone_message(message), interactions
-    return None, [
-        message for message in messages if message.role is not MessageRole.SYSTEM
-    ]
+    return None, [message for message in messages if message.role is not MessageRole.SYSTEM]
 
 
 def _interaction_groups(messages: list[Message]) -> list[list[Message]]:

@@ -319,8 +319,6 @@ class AgentEvent:
     timestamp: str
     session_id: str | None
     data: dict[str, JsonValue]
-
-
 ```
 
 Define `EventSink` as a runtime-checkable Protocol exposing `emit(event: AgentEvent) -> None`.

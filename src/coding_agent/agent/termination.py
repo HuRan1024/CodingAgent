@@ -88,9 +88,7 @@ class TerminationPolicy:
         repeated_action_limit: int = 3,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        self.max_iterations = self._require_positive_int(
-            max_iterations, "max_iterations"
-        )
+        self.max_iterations = self._require_positive_int(max_iterations, "max_iterations")
         self.max_consecutive_errors = self._require_positive_int(
             max_consecutive_errors, "max_consecutive_errors"
         )

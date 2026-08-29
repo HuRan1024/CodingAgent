@@ -26,9 +26,7 @@ def test_demo_project_catalog_contains_only_approved_happy_path() -> None:
     assert {
         path.relative_to(project).as_posix()
         for path in project.rglob("*")
-        if path.is_file()
-        and "__pycache__" not in path.parts
-        and path.suffix != ".pyc"
+        if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc"
     } == {
         "README.md",
         "SCENARIO.md",

@@ -8,9 +8,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TypeAlias, TypeVar
 
-JsonValue: TypeAlias = (
-    None | bool | int | float | str | list["JsonValue"] | dict[str, "JsonValue"]
-)
+JsonValue: TypeAlias = None | bool | int | float | str | list["JsonValue"] | dict[str, "JsonValue"]
 
 _EnumT = TypeVar("_EnumT", bound=StrEnum)
 
@@ -23,9 +21,7 @@ def _require_mapping(value: object, name: str) -> Mapping[str, object]:
     return value
 
 
-def _require_exact_keys(
-    value: Mapping[str, object], expected: set[str], name: str
-) -> None:
+def _require_exact_keys(value: Mapping[str, object], expected: set[str], name: str) -> None:
     actual = set(value)
     missing = sorted(expected - actual)
     unknown = sorted(actual - expected)
@@ -221,15 +217,11 @@ class UsageInfo:
     total_tokens: int = 0
 
     def __post_init__(self) -> None:
-        self.prompt_tokens = _require_nonnegative_int(
-            self.prompt_tokens, "UsageInfo.prompt_tokens"
-        )
+        self.prompt_tokens = _require_nonnegative_int(self.prompt_tokens, "UsageInfo.prompt_tokens")
         self.completion_tokens = _require_nonnegative_int(
             self.completion_tokens, "UsageInfo.completion_tokens"
         )
-        self.total_tokens = _require_nonnegative_int(
-            self.total_tokens, "UsageInfo.total_tokens"
-        )
+        self.total_tokens = _require_nonnegative_int(self.total_tokens, "UsageInfo.total_tokens")
 
     def to_dict(self) -> dict[str, JsonValue]:
         return {
@@ -300,13 +292,9 @@ class PlanItem:
 
     def __post_init__(self) -> None:
         self.id = _require_nonempty_string(self.id, "PlanItem.id")
-        self.description = _require_nonempty_string(
-            self.description, "PlanItem.description"
-        )
+        self.description = _require_nonempty_string(self.description, "PlanItem.description")
         self.status = _coerce_enum(self.status, PlanStatus, "PlanItem.status")
-        self.verification = _require_nonempty_string(
-            self.verification, "PlanItem.verification"
-        )
+        self.verification = _require_nonempty_string(self.verification, "PlanItem.verification")
 
     def to_dict(self) -> dict[str, JsonValue]:
         return {

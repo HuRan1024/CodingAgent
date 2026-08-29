@@ -156,8 +156,7 @@ def test_project_env_loads_known_values_without_overriding_process_environment(
 def test_project_env_removes_matching_value_quotes(tmp_path: Path) -> None:
     env_file = tmp_path / ".env"
     env_file.write_text(
-        'DEEPSEEK_API_KEY="double-quoted-key"\n'
-        "DEEPSEEK_MODEL='single-quoted-model'\n",
+        "DEEPSEEK_API_KEY=\"double-quoted-key\"\nDEEPSEEK_MODEL='single-quoted-model'\n",
         encoding="utf-8",
     )
 

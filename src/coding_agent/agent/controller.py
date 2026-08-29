@@ -93,9 +93,7 @@ class AgentController:
         try:
             report = self._run_task(task)
         except KeyboardInterrupt:
-            report = self._terminate(
-                TerminationDecision.stop(TerminationReason.USER_CANCELLED)
-            )
+            report = self._terminate(TerminationDecision.stop(TerminationReason.USER_CANCELLED))
         except Exception:
             report = self._terminate(self.termination_policy.internal_error())
         self._finalize_task(task, report)
@@ -164,17 +162,13 @@ class AgentController:
                         "error_type": type(exc).__name__,
                     },
                 )
-                return self._terminate(
-                    self.termination_policy.model_failure(str(exc))
-                )
+                return self._terminate(self.termination_policy.model_failure(str(exc)))
 
             self._emit(
                 EventKind.MODEL_CALL_COMPLETED,
                 {
                     "iteration": self.state.iteration_count,
-                    "duration_ms": round(
-                        (time.monotonic() - model_started_at) * 1000
-                    ),
+                    "duration_ms": round((time.monotonic() - model_started_at) * 1000),
                     "finish_reason": response.finish_reason,
                     "usage": response.usage.to_dict(),
                     "tool_call_count": len(response.message.tool_calls),
@@ -213,11 +207,7 @@ class AgentController:
                 if call.name == "update_plan" and result.success:
                     self._emit(
                         EventKind.PLAN_UPDATED,
-                        {
-                            "items": [
-                                item.to_dict() for item in self.state.current_plan
-                            ]
-                        },
+                        {"items": [item.to_dict() for item in self.state.current_plan]},
                     )
                 self._emit(
                     EventKind.TOOL_CALL_COMPLETED,
@@ -225,11 +215,7 @@ class AgentController:
                         "call_id": call.id,
                         "tool_name": call.name,
                         "success": result.success,
-                        "error": (
-                            result.error.to_dict()
-                            if result.error is not None
-                            else None
-                        ),
+                        "error": (result.error.to_dict() if result.error is not None else None),
                         "metadata": result.metadata,
                     },
                 )
@@ -297,10 +283,7 @@ class AgentController:
             iterations=self.state.iteration_count,
             cancel_requested=self._cancel_requested,
         )
-        if (
-            not include_iteration_limit
-            and decision.reason is TerminationReason.MAX_ITERATIONS
-        ):
+        if not include_iteration_limit and decision.reason is TerminationReason.MAX_ITERATIONS:
             return TerminationDecision.continue_running()
         return decision
 
@@ -364,20 +347,13 @@ class AgentController:
 
         if call.name == "run_command":
             command = call.arguments.get("command")
-            if (
-                isinstance(command, str)
-                and command not in self._verification_commands
-            ):
+            if isinstance(command, str) and command not in self._verification_commands:
                 self._verification_commands.append(command)
-            serialized = json.dumps(
-                result.to_dict(), ensure_ascii=False, sort_keys=True
-            )
+            serialized = json.dumps(result.to_dict(), ensure_ascii=False, sort_keys=True)
             if serialized not in self._verification_results:
                 self._verification_results.append(serialized)
         elif call.name in {"list_directory", "read_file", "search_text"}:
-            serialized = json.dumps(
-                result.to_dict(), ensure_ascii=False, sort_keys=True
-            )
+            serialized = json.dumps(result.to_dict(), ensure_ascii=False, sort_keys=True)
             if serialized not in self._verification_results:
                 self._verification_results.append(serialized)
 
@@ -391,11 +367,7 @@ class AgentController:
         limitations = (
             [report.limitations]
             if report.limitations
-            else (
-                []
-                if report.succeeded
-                else [f"Task ended with {report.stop_reason.value}"]
-            )
+            else ([] if report.succeeded else [f"Task ended with {report.stop_reason.value}"])
         )
         self.state.task_summaries.append(
             TaskSummary(

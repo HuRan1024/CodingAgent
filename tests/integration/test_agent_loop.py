@@ -259,9 +259,7 @@ def test_agent_stops_at_iteration_limit_without_reporting_success(tmp_path) -> N
         Message(
             role=MessageRole.ASSISTANT,
             content=None,
-            tool_calls=[
-                ToolCall(id="call-1", name="echo", arguments={"value": "x"})
-            ],
+            tool_calls=[ToolCall(id="call-1", name="echo", arguments={"value": "x"})],
         )
     )
     controller, provider, _, _ = _controller(
@@ -630,9 +628,7 @@ def test_controller_emits_ordered_lifecycle_events(tmp_path) -> None:
     assert isinstance(model_completed["data"]["duration_ms"], int)
     assert model_completed["data"]["duration_ms"] >= 0
     tool_completed = next(
-        event
-        for event in event_sink.events
-        if event["kind"] == EventKind.TOOL_CALL_COMPLETED.value
+        event for event in event_sink.events if event["kind"] == EventKind.TOOL_CALL_COMPLETED.value
     )
     assert tool_completed["data"]["metadata"] == {}
     assert tool_completed["data"]["error"] is None

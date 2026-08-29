@@ -34,9 +34,7 @@ class WorkspacePolicy:
             self._reject(path, "path must remain relative to the workspace")
 
         try:
-            candidate = (self.root / Path(*posix_path.parts)).resolve(
-                strict=must_exist
-            )
+            candidate = (self.root / Path(*posix_path.parts)).resolve(strict=must_exist)
         except FileNotFoundError as exc:
             raise ToolExecutionError(
                 "file_not_found",

@@ -7,9 +7,7 @@ import shutil
 from os import PathLike
 from pathlib import Path
 
-_DEMO_PROJECTS_ROOT = (
-    Path(__file__).resolve().parents[1] / "fixtures" / "demo_projects"
-)
+_DEMO_PROJECTS_ROOT = Path(__file__).resolve().parents[1] / "fixtures" / "demo_projects"
 _IGNORED_GENERATED_NAMES = (
     "__pycache__",
     ".pytest_cache",

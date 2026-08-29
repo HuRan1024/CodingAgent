@@ -52,6 +52,32 @@ def test_nonzero_exit_is_a_successful_observation(tmp_path: Path) -> None:
     assert result.data["stderr"] == "bad"  # type: ignore[index]
 
 
+def test_compound_command_stops_at_first_unhandled_failure(tmp_path: Path) -> None:
+    result = run_command(
+        make_runtime(tmp_path),
+        "printf 'before'; false; printf 'after'",
+    )
+
+    assert result.success is True
+    assert result.data["exit_code"] != 0  # type: ignore[index]
+    assert result.data["stdout"] == "before"  # type: ignore[index]
+
+
+def test_pipeline_reports_failure_from_any_stage(tmp_path: Path) -> None:
+    result = run_command(make_runtime(tmp_path), "false | true")
+
+    assert result.success is True
+    assert result.data["exit_code"] != 0  # type: ignore[index]
+
+
+def test_explicit_recovery_can_handle_nonzero_command(tmp_path: Path) -> None:
+    result = run_command(make_runtime(tmp_path), "false || printf 'recovered'")
+
+    assert result.success is True
+    assert result.data["exit_code"] == 0  # type: ignore[index]
+    assert result.data["stdout"] == "recovered"  # type: ignore[index]
+
+
 def test_missing_bash_is_reported_as_command_error(tmp_path: Path, monkeypatch) -> None:
     def fail_to_start(*args, **kwargs):
         raise FileNotFoundError("bash missing")
@@ -66,7 +92,7 @@ def test_missing_bash_is_reported_as_command_error(tmp_path: Path, monkeypatch) 
 
 
 def test_large_stdout_and_stderr_are_head_tail_truncated(tmp_path: Path) -> None:
-    command = "printf 'HEAD'; yes x | head -c 10000; printf 'TAIL'; yes e | head -c 10000 >&2"
+    command = "printf 'HEAD'; printf '%10000s' x; printf 'TAIL'; printf '%10000s' e >&2"
     result = run_command(make_runtime(tmp_path, output_chars=100), command)
 
     assert result.success is True

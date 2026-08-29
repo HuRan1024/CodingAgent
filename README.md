@@ -10,6 +10,8 @@ CodingAgent 是一个面向软件工程推免考核项目的 Linux-first Python 
 
 Controller 向模型提供八个工具：`list_directory`、`read_file`、`search_text`、`write_file`、`replace_text`、`run_command`、`update_plan` 和 `finish_task`。文件工具只接受工作区内的 POSIX 相对路径；危险命令因尚无审批界面会返回 `approval_required`，不会启动子进程。`finish_task` 只是完成请求，最终结果由 TerminationPolicy 裁决。
 
+`run_command` 在登录环境内使用启用了 `errexit` 和 `pipefail` 的严格 Bash 执行任务命令：未被 `if`、`&&` 或 `||` 等条件结构显式处理的顺序命令或管道失败会保留非零退出码并停止后续命令，避免尾部成功命令掩盖验证失败。
+
 ## 目标能力
 
 - 通过 DeepSeek API 调用支持 tool calling 的模型；

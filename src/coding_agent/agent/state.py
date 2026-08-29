@@ -26,9 +26,7 @@ _ALLOWED_TRANSITIONS: dict[AgentPhase, set[AgentPhase]] = {
     AgentPhase.CANCELLED: set(),
 }
 for _phase in _ACTIVE_PHASES:
-    _ALLOWED_TRANSITIONS[_phase].update(
-        {AgentPhase.FAILED, AgentPhase.CANCELLED}
-    )
+    _ALLOWED_TRANSITIONS[_phase].update({AgentPhase.FAILED, AgentPhase.CANCELLED})
 
 
 class AgentStateMachine:
@@ -43,8 +41,7 @@ class AgentStateMachine:
         target_phase = AgentPhase(target)
         if target_phase not in _ALLOWED_TRANSITIONS[self._phase]:
             raise InvalidTransition(
-                f"invalid agent phase transition: {self._phase.value} -> "
-                f"{target_phase.value}"
+                f"invalid agent phase transition: {self._phase.value} -> {target_phase.value}"
             )
         self._phase = target_phase
         return self._phase

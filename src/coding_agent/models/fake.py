@@ -29,17 +29,11 @@ class FakeModelProvider:
         messages: Sequence[Message],
         tools: Sequence[ToolSchema],
     ) -> ModelResponse:
-        message_snapshot = tuple(
-            Message.from_dict(message.to_dict()) for message in messages
-        )
-        tool_snapshot = tuple(
-            _clone_json_value(tool) for tool in tools if isinstance(tool, dict)
-        )
+        message_snapshot = tuple(Message.from_dict(message.to_dict()) for message in messages)
+        tool_snapshot = tuple(_clone_json_value(tool) for tool in tools if isinstance(tool, dict))
         if len(tool_snapshot) != len(tools):
             raise TypeError("tools must contain dictionaries")
-        self.requests.append(
-            ModelRequest(messages=message_snapshot, tools=tool_snapshot)
-        )
+        self.requests.append(ModelRequest(messages=message_snapshot, tools=tool_snapshot))
         if not self._responses:
             raise FakeModelExhaustedError("fake model has no responses remaining")
         response = self._responses.popleft()

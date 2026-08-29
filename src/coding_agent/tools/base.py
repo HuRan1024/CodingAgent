@@ -54,10 +54,7 @@ class ToolLimits:
     def __post_init__(self) -> None:
         if type(self.command_timeout_seconds) not in (int, float):
             raise TypeError("command_timeout_seconds must be numeric")
-        if (
-            not math.isfinite(self.command_timeout_seconds)
-            or self.command_timeout_seconds <= 0
-        ):
+        if not math.isfinite(self.command_timeout_seconds) or self.command_timeout_seconds <= 0:
             raise ValueError("command_timeout_seconds must be finite and positive")
         for name in (
             "max_command_output_chars",
@@ -120,12 +117,8 @@ class ToolExecutionError(Exception):
         message: str,
         details: dict[str, JsonValue] | None = None,
     ) -> None:
-        self.error_type = _require_nonempty_string(
-            error_type, "ToolExecutionError.error_type"
-        )
-        self.message = _require_nonempty_string(
-            message, "ToolExecutionError.message"
-        )
+        self.error_type = _require_nonempty_string(error_type, "ToolExecutionError.error_type")
+        self.message = _require_nonempty_string(message, "ToolExecutionError.message")
         if details is not None and not isinstance(details, dict):
             raise TypeError("ToolExecutionError.details must be a dictionary")
         self.details = details or {}

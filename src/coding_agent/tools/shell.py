@@ -43,23 +43,17 @@ class CommandPolicy:
         ),
         (
             "system_control",
-            re.compile(
-                r"(?:^|[\s;&|()])(?:shutdown|reboot|poweroff|halt|systemctl)(?:\s|$)"
-            ),
+            re.compile(r"(?:^|[\s;&|()])(?:shutdown|reboot|poweroff|halt|systemctl)(?:\s|$)"),
             "system control requires approval",
         ),
         (
             "disk_device",
-            re.compile(
-                r"(?:^|[\s;&|()])(?:dd|mkfs(?:\.[a-z0-9]+)?|fdisk|parted|wipefs)(?:\s|$)"
-            ),
+            re.compile(r"(?:^|[\s;&|()])(?:dd|mkfs(?:\.[a-z0-9]+)?|fdisk|parted|wipefs)(?:\s|$)"),
             "disk or device operations require approval",
         ),
         (
             "destructive_git",
-            re.compile(
-                r"\bgit\s+(?:reset\s+--hard|clean(?:\s|$)|checkout\s+--|restore(?:\s|$))"
-            ),
+            re.compile(r"\bgit\s+(?:reset\s+--hard|clean(?:\s|$)|checkout\s+--|restore(?:\s|$))"),
             "destructive Git operations require approval",
         ),
         (
@@ -140,9 +134,7 @@ class BashTool:
     def __init__(self, policy: CommandPolicy | None = None) -> None:
         self.policy = policy or CommandPolicy()
 
-    def run(
-        self, arguments: Mapping[str, JsonValue], context: ToolContext
-    ) -> ToolOutcome:
+    def run(self, arguments: Mapping[str, JsonValue], context: ToolContext) -> ToolOutcome:
         command = str(arguments["command"])
         decision = self.policy.check(command)
         if decision is not None:
@@ -159,7 +151,13 @@ class BashTool:
         process: subprocess.Popen[str] | None = None
         try:
             process = subprocess.Popen(
-                ["bash", "-lc", command],
+                [
+                    "bash",
+                    "-lc",
+                    'bash -o errexit -o pipefail -c "$1"',
+                    "coding-agent",
+                    command,
+                ],
                 cwd=context.workspace_root,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -188,9 +186,7 @@ class BashTool:
         except (OSError, subprocess.SubprocessError) as exc:
             if process is not None and process.poll() is None:
                 self._terminate_process_group(process)
-            raise ToolExecutionError(
-                "command_error", "Bash command could not be executed"
-            ) from exc
+            raise ToolExecutionError("command_error", "Bash command could not be executed") from exc
 
         duration_ms = round((time.monotonic() - started) * 1000)
         return ToolOutcome(
