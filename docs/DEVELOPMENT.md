@@ -5,7 +5,7 @@
 - 项目：CodingAgent
 - 用途：定义环境、开发循环、质量门禁、文档同步和 Git 审批流程
 - 适用范围：所有代码、测试、文档和交付准备工作
-- 当前状态：已确认，Task 1 至 Task 7 已实施，Task 8 离线质量门禁已完成
+- 当前状态：迭代一已结束；迭代二 Task 9 至 Task 15 的顺序已确认、尚未实施
 - 最后核对日期：2026-08-29
 - 权威内容：开发方法、轻重测试边界、commit 和 push 审批规则
 
@@ -13,7 +13,7 @@
 
 主要开发与演示环境为 WSL2/Ubuntu 或原生 Linux。Python 版本要求为 3.11 及以上。仓库不应依赖 `/mnt/d` 等本机特定路径；若使用 WSL，优先把工作副本放在 Linux 文件系统中。
 
-核心运行依赖只有 OpenAI Python 客户端，用于调用 DeepSeek 的 OpenAI 兼容 Chat Completions API。开发依赖包括 pytest、pytest-cov 和 Ruff；安装命令及当前验证边界记录在 README 和 `docs/PROJECT_STATE.md`。
+迭代一核心运行依赖只有 OpenAI Python 客户端，用于调用 DeepSeek 的 OpenAI 兼容 Chat Completions API。迭代二计划把 Textual 声明为可选 `tui` extra，未安装时 plain CLI 仍必须可用；在用户授权实际安装前，不得把 Textual 描述为当前已安装依赖。开发依赖包括 pytest、pytest-cov 和 Ruff；安装命令及当前验证边界记录在 README 和 `docs/PROJECT_STATE.md`。
 
 ## 2. 配置和凭据
 
@@ -46,6 +46,20 @@ CODING_AGENT_COMMAND_TIMEOUT=30
 ```
 
 当前第一版闭环已使用 FakeModelProvider 跑通“CLI 输入、模型响应、工具执行、结果回传、任务摘要和终止”。新增恢复或演示场景仍应先用 FakeModelProvider 确定性复现，再在单独授权后进行真实 API 或端到端验证，避免把远程波动混入核心调试。
+
+### 3.1 迭代二固定开发顺序
+
+```text
+Task 9  严格领域契约
+  -> Task 10 完整流式 Provider
+  -> Task 11 多会话持久化
+  -> Task 12 权限、Plan 与 ask_user
+  -> Task 13 ApplicationRunner 与取消
+  -> Task 14 Textual TUI
+  -> Task 15 离线集成与文档收口
+```
+
+这个顺序是接口依赖，不是每日任务表。不得先在 TUI 内临时拼接 SDK chunk、直接读写 SessionState 或实现界面专用权限规则；跨层类型先在 Task 9 定义，Provider 和持久化分别在 Task 10、Task 11 稳定后才进入 runner 和 TUI。每个任务的详细文件、接口和测试步骤见 `docs/superpowers/plans/2026-08-29-iteration-2-reliable-workbench.md`。
 
 `tests/integration/test_requirement_matrix.py` 是必须需求的自动追踪入口：它从 `docs/REQUIREMENTS.md` 提取所有“必须”项，要求每项声明负责组件、正常路径测试和失败或边界路径测试，并校验引用文件及测试函数真实存在。新增、删除或重编号必须需求时，应在同一改动中更新该矩阵。
 
@@ -134,6 +148,7 @@ docs/final-delivery
 |---|---|
 | 需求和验收 | `docs/REQUIREMENTS.md` |
 | 架构和数据流 | `docs/ARCHITECTURE.md` |
+| 迭代二范围与验收 | `docs/ITERATION_2.md` |
 | 开发和审批规则 | 本文 |
 | 测试场景 | `docs/TESTING.md` |
 | 当前实际状态 | `docs/PROJECT_STATE.md` |
@@ -162,4 +177,4 @@ docs/final-delivery
 
 ## 9. 验证与维护
 
-当 Python 版本、环境变量、开发工具、测试边界、分支策略或审批规则变化时更新本文。验证时应检查示例命令对应文件是否存在、命令是否已实际运行，以及本文是否与 `AGENTS.md` 一致。
+当 Python 版本、环境变量、开发工具、迭代顺序、测试边界、分支策略或审批规则变化时更新本文。验证时应检查示例命令对应文件是否存在、命令是否已实际运行，以及本文是否与 `AGENTS.md`、`docs/ITERATION_2.md` 一致。

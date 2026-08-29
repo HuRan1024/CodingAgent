@@ -2,15 +2,15 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Use subagent-driven development only when the user explicitly requests subagents. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 在 2026 年 9 月 2 日截止前实现并交付一个 Linux-first、Python CLI、DeepSeek 默认的编程智能体，完整覆盖题目要求的上下文、工具、解析、终止和错误处理逻辑。
+**Goal:** 在保持迭代一可靠 Agent 闭环的基础上，按已确认的迭代二方案实现流式、多会话、权限与 Textual TUI，并在最终阶段完成安装复核和正式交付物。
 
-**Architecture:** 采用分层单 Agent 状态机。AgentController 编排 ModelProvider、ConversationManager、PlanManager、ToolRuntime 和 TerminationPolicy，通过项目自有的可序列化类型通信；用户可见流程为规划、执行、验证，底层以工作区护栏和验证证据保证可靠性。
+**Architecture:** 继续采用分层单 Agent 状态机。迭代二先建立严格领域契约和流式 Provider，再接入按项目/会话隔离的 SessionJournal、权限与等待式交互、单 worker ApplicationRunner 和 Textual TUI；用户可见流程仍为规划、执行、验证，工程可靠性仍是核心。
 
-**Tech Stack:** Python 3.11+、WSL2/Ubuntu 或原生 Linux、OpenAI Python API 客户端、pytest、pytest-cov、Ruff。
+**Tech Stack:** Python 3.11+、WSL2/Ubuntu 或原生 Linux、OpenAI Python API 客户端、Textual 可选依赖、pytest、pytest-cov、Ruff。
 
-**Spec:** `docs/ARCHITECTURE.md`
+**Spec:** `docs/ARCHITECTURE.md`、`docs/ITERATION_2.md`
 
-**执行状态（2026-08-29）：** Task 1 至 Task 7 已完成实现与对应验证，Task 8 的离线质量门禁已通过；尚未完成干净环境安装复核、功能冻结、最终 `README.txt`、演示视频、最终提交推送和 ZIP 检查。实际验证结果、工作区状态与下一步仍以 `docs/PROJECT_STATE.md` 为准。
+**执行状态（2026-08-29）：** 迭代一结束：Task 1 至 Task 7 已完成实现与对应验证，Task 8 的离线质量门禁已通过。迭代二 Task 9 至 Task 15 的需求、架构和实施顺序已确认但尚未编写业务代码；干净环境安装复核、最终 `README.txt`、演示视频、最终提交推送和 ZIP 检查延后到迭代二之后。实际验证结果、工作区状态与下一步仍以 `docs/PROJECT_STATE.md` 为准。
 
 ## Global Constraints
 
@@ -20,7 +20,7 @@
 - 第一版正式支持 Linux/WSL 和 Bash，不承诺 Windows 原生兼容。
 - 文件工具必须限制在工作区；Bash 命令必须具有超时和输出上限。
 - 第一版必须实现规划、执行、验证通用工作流。
-- `--plan-only` 和退出后会话恢复属于增量功能，核心稳定后最多选择一项。
+- 迭代二核心范围固定为完整流式、多会话恢复、权限/Plan/ask_user、取消和 Textual TUI；不得在核心完成前加入 checkpoint/undo、自动压缩、steering、MCP 或 Subagent。
 - 较重测试、真实 API 测试、依赖安装均需事先获得用户确认。
 - 每一次 Git commit 和每一次 Git push 均需分别获得用户确认。
 - 不得重写已推送历史；2026 年 9 月 2 日 24:00（北京时间）之后不得推送。
@@ -61,6 +61,8 @@ tests/fixtures/demo_projects/happy_path/  不可变演示项目黄金基线
 
 ## 2. 每日里程碑
 
+下表是迭代一的历史排期，不继续用于迭代二。用户已明确迭代二只确定依赖顺序，不需要新的每日任务表。
+
 | 日期 | 主目标 | 完成门槛 |
 |---|---|---|
 | 8 月 27 日 | 工程骨架和内部类型 | 基础测试能够导入包并验证数据类型 |
@@ -89,7 +91,7 @@ tests/fixtures/demo_projects/happy_path/  不可变演示项目黄金基线
 | REQ-016 | Task 5 | 每种终止原因的独立单元测试 |
 | REQ-017 | Task 2 至 Task 5 | Provider、解析、权限、工具和命令错误测试 |
 | REQ-018 | Task 6 | 事件字段和凭据脱敏测试 |
-| REQ-020 至 REQ-022 | 增量准入 | 核心稳定后最多选择一项，不属于第一轮完成门槛 |
+| REQ-020 至 REQ-030 | Task 9 至 Task 15 | 迭代二流式、多会话、权限、Plan、取消、TUI 和上下文可视化 |
 | NFR-001 至 NFR-010 | Task 1 至 Task 8 | 平台、依赖、测试、安全、文档与 Git 审批检查 |
 | DEL-001 至 DEL-005 | Task 8 | 公开仓库、README.txt、视频、ZIP 和截止时间核对 |
 
@@ -658,7 +660,7 @@ pytest tests/integration -q
 
 ---
 
-### Task 8: 发布候选、说明和最终交付
+### Task 8: 迭代一质量基线与最终交付准备
 
 **Files:**
 - Modify: `README.md`
@@ -674,6 +676,8 @@ pytest tests/integration -q
 **Interfaces:**
 - Consumes: 经过验证的 CLI、演示项目、需求证据和公开仓库地址。
 - Produces: 可复现 README、两分钟视频、1000 汉字以内说明和符合题目格式的 ZIP。
+
+Task 8 的离线质量门禁已经完成。下列尚未勾选的安装、冻结、README.txt、视频、最终提交和 ZIP 步骤按用户最新决定延后到迭代二之后；它们保留在此作为原始交付约束，当前下一项任务是 Task 9。
 
 - [ ] **Step 1: 在干净环境验证 README 安装路径**
 
@@ -724,18 +728,42 @@ ZIP 只能包含 `README.txt` 和 MP4，并以本人姓名命名。检查文件�
 
 ---
 
-## 4. 增量功能准入
+## 4. 迭代二开发顺序
 
-只有以下条件同时满足时，才能增加一个增量功能：核心测试已获批并通过、真实演示稳定、README 路径已验证、没有高优先级缺陷、视频脚本可用且仍有至少半天缓冲。
+详细 TDD 步骤、文件和接口以 `docs/superpowers/plans/2026-08-29-iteration-2-reliable-workbench.md` 为准。执行顺序不得跳过上游契约：
 
-优先级：`--plan-only`、会话保存恢复、`/context` 与 `/plan`、终端美化、Windows 原生适配。最多选择一项；出现核心问题时立即停止增量开发。
+| 顺序 | 任务 | 独立交付结果 | 状态 |
+|---|---|---|---|
+| 1 | Task 9：迭代二领域契约 | reasoning Message、流式/会话/交互类型和 CancellationToken 严格往返 | 计划中 |
+| 2 | Task 10：完整流式 Provider | DeepSeek/Fake stream、严格 assembler、Controller 增量事件与取消 | 计划中 |
+| 3 | Task 11：多会话持久化 | 用户状态目录、项目/会话隔离、journal、快照和恢复命令 | 计划中 |
+| 4 | Task 12：权限与等待式交互 | 三种权限模式、简洁审批、Plan 版本批准和 ask_user | 计划中 |
+| 5 | Task 13：应用运行器 | 单 Agent worker、LiveEventBus、InteractionBroker 和 Shell 主动取消 | 计划中 |
+| 6 | Task 14：Textual TUI | 会话选择、时间线、侧栏、审批弹层、响应式布局和 plain 后备 | 计划中 |
+| 7 | Task 15：离线集成收口 | 成功/中断/持久化歧义/多会话场景、追踪矩阵和文档事实同步 | 计划中 |
 
-## 5. 延期回退顺序
+每个 Task 都必须形成可独立审查的测试循环，并在 commit 前停下提交完整中文提交信息供用户检查。任务中的针对性离线检查可以按规则执行；依赖安装、完整集成、全量 pytest、覆盖率、真实 DeepSeek 和人工 TUI 验证均需另行授权。
 
-依次删除 Windows 原生支持、终端美化、会话恢复、`--plan-only`、精确 token 计算、高级摘要、额外工具和额外演示场景。
+## 5. 迭代二核心与可选范围
+
+核心必须完成：Task 9 至 Task 15 中的流式模型、会话恢复、可靠 journal、权限/Plan/ask_user、取消、plain CLI 和 Textual TUI 垂直闭环。
+
+只在核心稳定后选择：修改前 checkpoint、最近一次撤销、`/compact`、会话导出、多文件批次 diff、token 成本显示和少量快捷键优化。
+
+后续记录但不在本迭代实现：任意运行中 steering、后台任务、会话 fork、Git worktree、完整 undo/redo、自动压缩、精确 tokenizer、长期记忆、Hooks、Skills、MCP、Subagent 和并行工具调度。
+
+## 6. 最终交付阶段
+
+迭代二完成并冻结后，重新执行 Task 8 中尚未完成的交付步骤：干净环境安装复核、获批质量门禁、README/README.txt、视频、提交推送、公开仓库核验和 ZIP。安装、视频、commit 和 push 的授权互不替代。
+
+硬性截止仍为 2026 年 9 月 2 日 24:00（北京时间）；如果剩余时间与迭代二范围冲突，必须向用户报告并由用户决定缩减范围，不得自行删除题目必须能力或越过 Git 审批。
+
+## 7. 延期回退顺序
+
+先删除迭代二可选增强和全部后续方向，再减少非关键 TUI 装饰；不得删除已经确认的会话隔离、流式协议完整性、权限硬边界、持久化故障语义和 plain CLI 后备。若仍无法满足硬截止，应停止扩展并由用户决定是否回退到迭代一交付基线。
 
 不得删除对话历史与基础上下文、工具定义与本地执行、响应解析、明确终止、错误处理、规划执行验证、工作区限制、命令超时、DeepSeek 可运行性以及三项正式交付物。
 
-## 6. 计划维护
+## 8. 计划维护
 
-本文记录目标安排，不作为实际进度的权威来源。实际完成、测试结果、分支和下一步只更新到 `docs/PROJECT_STATE.md`。日期、范围、接口或审批规则变化时更新本文；不得把未执行任务的复选框提前勾选。
+本文记录目标安排，不作为实际进度的权威来源。实际完成、测试结果、分支和下一步只更新到 `docs/PROJECT_STATE.md`。日期、范围、接口或审批规则变化时同步 `docs/ITERATION_2.md` 和实施计划；不得把未执行任务的复选框提前勾选。

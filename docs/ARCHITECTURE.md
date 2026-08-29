@@ -4,8 +4,8 @@
 
 - 项目：CodingAgent
 - 用途：定义第一版正式方案的系统边界、组件职责、状态机、数据流和安全模型
-- 适用范围：Python CLI、DeepSeek 默认适配器、单 Agent 规划执行闭环
-- 当前状态：第一版核心架构已实现，增量扩展点未实施
+- 适用范围：迭代一已实现架构，以及迭代二可靠交互工作台的已确认目标架构
+- 当前状态：迭代一核心架构已实现；迭代二目标架构已确认、尚未实施
 - 最后核对日期：2026-08-29
 - 权威内容：组件接口边界、运行阶段和核心策略
 
@@ -234,11 +234,38 @@ CommandPolicy 在启动 Bash 前识别明显危险命令。当前没有审批界
 
 ## 10. 增量扩展点
 
-- Plan 模式：增加执行策略和 CLI 参数，不改主循环。
-- 会话恢复：为 `SessionState` 增加 `SessionStore`。
+- 迭代二：完整设计见 `docs/ITERATION_2.md`，实施计划见 `docs/superpowers/plans/2026-08-29-iteration-2-reliable-workbench.md`。
+- Plan 模式：将 AgentPhase 与 PermissionMode 解耦，使用 `submit_plan` 和具体计划版本审批。
+- 会话恢复：按项目和 session ID 隔离 `SessionJournal`、快照和工作区绑定。
+- 流式模型：以 Provider `stream()` 和严格 assembler 取代同步响应作为底层标准接口。
+- TUI：Textual 只消费 ApplicationRunner、LiveEventBus 和 InteractionBroker，不直接依赖 Controller 内部状态。
 - 其他模型：实现新的 `ModelProvider`。
 - 新工具：实现统一 Tool 接口并注册，不改 Controller。
 
-## 11. 验证与维护
+## 11. 迭代二目标架构
 
-验证本文时，应检查代码目录与组件职责、状态枚举、工具清单、内部类型和测试名称是否一致。新增跨组件依赖、状态或安全边界时必须更新本文；重大选择同时记录 ADR。本文不能把计划行为表述为已实现事实，实际状态以 `docs/PROJECT_STATE.md` 为准。
+```text
+Plain CLI ─┐
+           ├─ InteractionPort ── ApplicationRunner ── AgentController
+Textual TUI┘         │                  │                    │
+                     │                  │                    ├─ ModelProvider.stream
+                     │                  │                    ├─ PermissionGate
+                     │                  │                    ├─ PlanManager
+                     │                  │                    └─ ToolRuntime
+                     │                  │
+                     │                  ├─ LiveEventBus
+                     │                  ├─ InteractionBroker
+                     │                  └─ CancellationToken
+                     │
+                     └─ SessionStore / SessionJournal
+```
+
+实施顺序必须为领域契约、流式 Provider、持久会话、权限与 Plan、ApplicationRunner、Textual TUI、离线集成收口。该顺序先稳定跨层协议，再接界面，避免 TUI、恢复和取消分别重构 Provider 与 Controller。
+
+实时事件与可靠事实属于不同通道：LiveEventBus 可容忍消费者故障并允许合并文本 delta；SessionJournal 的关键写入不能静默失败。模型流只有完整结束并通过 assembler 校验后才生成持久 assistant Message。修改性工具执行前必须持久化调用意图和权限决定；工具已经执行但结果记录失败时终止为 `persistence_ambiguous`，恢复后不得自动重跑。
+
+一个项目可以包含多个 session，一个 session 的 project_id 创建后不可变。迭代二只实现共享工作区绑定，未来再增加每会话 Git worktree。Textual 运行在主线程，Agent 在单 worker 中同步运行；两者只通过严格事件、等待式 Broker 和 CancellationToken 协作。
+
+## 12. 验证与维护
+
+验证本文时，应检查代码目录与组件职责、状态枚举、工具清单、内部类型、`docs/ITERATION_2.md` 和测试名称是否一致。新增跨组件依赖、状态或安全边界时必须更新本文；重大选择同时记录 ADR。本文不能把目标架构表述为已实现事实，实际状态以 `docs/PROJECT_STATE.md` 为准。

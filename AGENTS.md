@@ -17,6 +17,7 @@
 3. 根据任务阅读相关文档：
    - 需求或验收：`docs/REQUIREMENTS.md`
    - 组件、状态机或数据流：`docs/ARCHITECTURE.md`
+   - 迭代二范围与目标架构：`docs/ITERATION_2.md`
    - 开发方法和审批规则：`docs/DEVELOPMENT.md`
    - 测试范围和命令：`docs/TESTING.md`
    - 架构决策原因：`docs/decisions/`

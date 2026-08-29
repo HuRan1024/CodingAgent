@@ -11,7 +11,7 @@
 
 ## 当前里程碑
 
-Task 7“需求追踪、完整集成和演示项目”已完成代码与自动测试：除单一隔离演示基线和真实 DeepSeek/CLI 场景外，现有确定性的完整 FakeModel 失败恢复序列，以及覆盖 REQ-001 至 REQ-019 的自动需求追踪矩阵。真实恢复现场发现的复合命令退出码覆盖问题已通过严格 Bash 的 `errexit`/`pipefail` 语义修复，并保留显式条件恢复能力。Task 8 的全仓格式、Ruff、默认离线 pytest、覆盖率、compileall、差异和凭据/产物门禁已通过；干净环境安装路径、视频与最终 `README.txt` 尚未完成。退出后会话恢复、持久事件日志和精确 tokenizer 仍不在当前实现中。
+迭代一已经结束：Task 1 至 Task 7 的可靠 Agent 闭环、需求追踪和演示场景已完成代码与对应验证，Task 8 的全仓格式、Ruff、默认离线 pytest、覆盖率、compileall、差异和凭据/产物门禁已通过。迭代二“可靠交互工作台”的需求、架构决策和 Task 9 至 Task 15 实施顺序已于 2026 年 8 月 29 日确认并写入文档，但尚未编写任何迭代二业务代码或测试。干净环境安装路径、视频与最终 `README.txt` 按用户决定留到迭代二之后的最终交付阶段。
 
 ## 当前仓库状态
 
@@ -25,13 +25,17 @@ Task 7“需求追踪、完整集成和演示项目”已完成代码与自动�
 - Python 3.11 及以上、CLI、Linux-first；
 - 默认 DeepSeek API，通过 Provider 接口隔离厂商协议；
 - DeepSeek 默认 Base URL 为 `https://api.deepseek.com`，默认模型为 `deepseek-v4-flash`，均可通过环境变量覆盖；
-- 当前工具调用固定使用非思考模式，等内部消息类型可保存并回传 `reasoning_content` 后再评估思考模式；
+- 迭代二将完整支持 `reasoning_content` 的流式、序列化和工具调用回传，但 thinking 默认关闭，真实契约测试仍需单独授权；
 - 分层单 Agent 状态机；
 - 通用“规划、执行、验证”工作流；
 - 工程可靠性是核心能力；
 - 工作区限制、命令超时、输出限制和危险操作控制；
-- 第一轮支持进程内持续会话；
-- Plan 模式和退出后会话恢复作为增量功能；
+- 迭代一支持进程内持续会话；迭代二实现用户状态目录中的项目级多会话恢复，一个项目可有多个会话，一个会话只绑定一个项目；
+- 迭代二以完整流式 Provider、可靠 SessionJournal、`plan`/`ask`/`accept_edits`、Plan 版本审批、ask_user、取消和 Textual TUI 为核心范围；
+- 同项目不同会话当前计划共享工作区但隔离状态，底层预留未来 `git_worktree` binding；
+- 实时 LiveEventBus 与可靠 SessionJournal 分离，关键持久化失败不能通过 `emit_safely` 静默忽略；
+- Textual 是计划中的可选依赖，当前尚未安装或声明；plain CLI 必须持续可用；
+- checkpoint/undo、`/compact`、任意运行中 steering、MCP、Subagent 和自动记忆不属于迭代二核心；
 - 较重测试、每次 commit、每次 push 均需用户分别确认。
 
 ## 已完成
@@ -77,12 +81,18 @@ Task 7“需求追踪、完整集成和演示项目”已完成代码与自动�
 - 已添加需显式选择的真实 Agent/CLI 端到端测试，覆盖规划执行验证成功、先失败后修正、同一会话连续双任务、正式 CLI 入口和实际 API Key 不出现在 stdout/stderr。
 - 已添加确定性 FakeModel 失败恢复集成测试，在真实临时工作区执行计划、读取、两次修改、失败和成功验证，并断言正式完成所需的计划与退出码证据；
 - 已添加必须需求追踪矩阵，自动从 `docs/REQUIREMENTS.md` 提取 REQ-001 至 REQ-019，并校验每项映射到现存负责组件、正常路径和失败或边界路径测试；
+- 已确认迭代二需求与技术方案，新增自包含 `docs/ITERATION_2.md`、ADR-0005 和 Task 9 至 Task 15 的 TDD 实施计划；现有需求、架构、开发、测试和路线图已同步为“计划中”，未把目标能力误写为已实现。
 
 ## 尚未完成
 
-- 精确 token 估算、持久事件日志和退出后会话恢复；
-- Task 8 的干净环境 README 安装路径复核；
-- 演示视频和最终 `README.txt`。
+- Task 9：迭代二严格领域契约和 reasoning Message；
+- Task 10：完整流式 Provider、assembler、取消和 reasoning 回传；
+- Task 11：项目/会话隔离、SessionJournal、快照和恢复；
+- Task 12：权限模式、简洁审批、Plan 版本批准和 ask_user；
+- Task 13：ApplicationRunner、LiveEventBus、InteractionBroker 和 Shell 主动取消；
+- Task 14：Textual TUI、会话选择、状态侧栏和 plain 后备；
+- Task 15：离线集成、持久化故障、需求追踪和文档收口；
+- 最终阶段的干净环境 README 安装路径复核、真实流式契约检查、演示视频和最终 `README.txt`。
 
 ## 最近验证
 
@@ -172,6 +182,7 @@ Task 7“需求追踪、完整集成和演示项目”已完成代码与自动�
 - WSL 中原有 GitLab APT 软件源签名已过期，未来执行 `apt-get update` 会出现警告，但不影响当前 uv 环境；
 - DeepSeek 普通文本和单次工具调用已通过真实契约测试；多工具调用、错误响应和重试行为仍只由本地替身覆盖；
 - 当前 DeepSeekProvider 显式关闭思考模式，不保存 `reasoning_content`；
+- 当前 DeepSeekProvider 仍是同步 `complete(stream=False)`，迭代二流式接口只是已确认目标，尚未实现；
 - Bash 子进程不是完整沙箱，必须准确说明安全边界；
 - CommandPolicy 只识别明确危险模式，未识别 Shell 命令理论上仍可访问工作区外资源；
 - 当前验证证据按工具类型和结构化结果识别，并不解析任意命令语义；退出码为 0 只能证明该命令成功执行，不能单独证明任务逻辑正确；
@@ -179,16 +190,18 @@ Task 7“需求追踪、完整集成和演示项目”已完成代码与自动�
 - Controller 能把 KeyboardInterrupt 映射为用户取消，但同步 Provider 调用期间能否立即抢占正在进行的网络请求仍取决于 Python 和底层 SDK；
 - 上下文估算使用字符数，不是厂商精确 token 计算；强制内容超限时会可靠终止而不是继续调用模型；
 - 完整消息、任务摘要和结构化事件只保存在当前进程内，退出后不能恢复，ConsoleEventSink 也不提供持久日志；
+- 迭代二范围横跨 Provider、会话、权限和 TUI，必须遵循 Task 9 至 Task 15 的依赖顺序；Textual 安装、真实 API 和完整集成仍需要用户另行授权；
 - 视频演示存在模型输出波动，需要提前固定简短场景并演练。
 
 ## 未决事项
 
 - 任何较重测试、commit 或 push 都需要届时单独授权；
 - 后续重复运行或扩展真实 DeepSeek 契约测试仍需要有效 Key、联网和少量费用，执行前需再次单独授权。
+- 硬性截止仍为 2026 年 9 月 2 日 24:00；如果迭代二范围与剩余交付时间冲突，必须报告并由用户决定是否缩减或回退，不得自行越过 Git 审批。
 
 ## 下一项具体任务
 
-完成 Task 8 离线质量门禁后，在单独授权下复核干净环境 README 安装路径，再准备两分钟演示与最终 `README.txt`。commit 和 push 仍需分别获得明确授权。
+按 `docs/superpowers/plans/2026-08-29-iteration-2-reliable-workbench.md` 执行 Task 9：先为 reasoning Message、ModelStreamEvent、项目/会话/工作区绑定、权限交互类型和 CancellationToken 写失败测试，再实现最小严格领域契约。当前只完成了方案文档，尚未开始 Task 9 代码。commit 和 push 仍需分别获得明确授权。
 
 ## 更新规则
 
