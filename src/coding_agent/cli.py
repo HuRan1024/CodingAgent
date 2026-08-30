@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Callable, Sequence
+from importlib.util import find_spec
 from pathlib import Path
 
 from coding_agent.agent.controller import AgentController, TaskReport
@@ -44,6 +45,57 @@ _HELP_TEXT = """Available commands:
   /clear                Clear active context while retaining its journal
   /status               Show current project and session
   /exit                 Exit the session"""
+
+
+def _select_frontend(
+    *,
+    force_plain: bool,
+    force_tui: bool,
+    is_terminal: bool,
+    textual_available: bool,
+) -> str:
+    if force_plain:
+        return "plain"
+    if force_tui:
+        if not is_terminal:
+            raise ValueError("--tui requires an interactive terminal")
+        if not textual_available:
+            raise ValueError("--tui requires the tui optional dependency")
+        return "tui"
+    if is_terminal and textual_available:
+        return "tui"
+    return "plain"
+
+
+def _is_interactive_terminal() -> bool:
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def _textual_available() -> bool:
+    return find_spec("textual") is not None
+
+
+def _launch_tui(
+    *,
+    session_store: SessionStore,
+    runner_factory: Callable[[SessionState], ApplicationRunner],
+    initial_state: SessionState | None,
+    project_name: str,
+    model_name: str,
+    permission_mode: PermissionMode,
+) -> int:
+    from coding_agent.ui.tui.app import CodingAgentTui, run_tui
+
+    return run_tui(
+        CodingAgentTui(
+            session_store=session_store,
+            runner_factory=runner_factory,
+            initial_state=initial_state,
+            project_name=project_name,
+            model_name=model_name,
+            permission_mode=permission_mode,
+        )
+    )
 
 
 class InteractiveSession:
@@ -352,11 +404,33 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="resume the most recently updated active session",
     )
+    frontend_group = parser.add_mutually_exclusive_group()
+    frontend_group.add_argument(
+        "--plain",
+        action="store_true",
+        help="force the plain interactive CLI",
+    )
+    frontend_group.add_argument(
+        "--tui",
+        action="store_true",
+        help="force the Textual TUI (requires an interactive terminal and tui extra)",
+    )
     arguments = parser.parse_args(argv)
 
     workspace_root = Path(arguments.workspace).resolve()
     if not workspace_root.is_dir():
         parser.error(f"workspace is not an existing directory: {workspace_root}")
+
+    try:
+        frontend = _select_frontend(
+            force_plain=arguments.plain,
+            force_tui=arguments.tui,
+            is_terminal=_is_interactive_terminal(),
+            textual_available=_textual_available(),
+        )
+    except ValueError as exc:
+        print(f"TUI error: {exc}.", file=sys.stderr)
+        return 2
 
     try:
         config = AgentConfig.from_env(load_project_environment())
@@ -374,8 +448,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print("No active session is available to continue.", file=sys.stderr)
                 return 2
             recovery = session_store.resume(sessions[0].session_id)
-        else:
+        elif arguments.new or frontend == "plain":
             recovery = session_store.create()
+        else:
+            sessions = session_store.list(include_archived=True)
+            recovery = None if sessions else session_store.create()
     except (PersistenceError, TypeError, ValueError) as exc:
         print(f"Persistence error: {exc}", file=sys.stderr)
         return 2
@@ -411,6 +488,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             event_bus=bus,
         )
 
+    if frontend == "tui":
+        return _launch_tui(
+            session_store=session_store,
+            runner_factory=controller_factory,
+            initial_state=None if recovery is None else recovery.state,
+            project_name=workspace_root.name,
+            model_name=config.model,
+            permission_mode=PermissionMode.PLAN,
+        )
+
+    assert recovery is not None
     controller = controller_factory(recovery.state)
     return InteractiveSession(
         controller=controller,

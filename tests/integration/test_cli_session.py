@@ -413,3 +413,49 @@ def test_main_without_workspace_uses_current_directory_and_project_env(
     config = observed["config"]
     assert config.api_key == "project-file-key"
     assert config.model == "file-model"
+
+
+def test_main_interactive_terminal_defaults_to_tui_without_auto_resuming_history(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    store = SessionStore(workspace)
+    existing = store.create(title="Existing")
+    observed: dict[str, object] = {}
+
+    monkeypatch.setattr(cli_module, "_is_interactive_terminal", lambda: True)
+    monkeypatch.setattr(cli_module, "_textual_available", lambda: True)
+
+    def launch(**kwargs) -> int:
+        observed.update(kwargs)
+        return 17
+
+    monkeypatch.setattr(cli_module, "_launch_tui", launch)
+
+    exit_code = cli_module.main([str(workspace)])
+
+    assert exit_code == 17
+    assert observed["initial_state"] is None
+    assert existing.state.session_id in {
+        item.session_id for item in observed["session_store"].list()
+    }
+
+
+def test_main_explicit_tui_rejects_non_terminal_with_clear_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    monkeypatch.setattr(cli_module, "_is_interactive_terminal", lambda: False)
+    monkeypatch.setattr(cli_module, "_textual_available", lambda: True)
+
+    exit_code = cli_module.main([str(workspace), "--tui"])
+
+    assert exit_code == 2
+    assert "interactive terminal" in capsys.readouterr().err
