@@ -1,11 +1,18 @@
 from __future__ import annotations
 
+import threading
 import time
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
+from coding_agent.cancellation import CancellationToken
+from coding_agent.interaction.broker import InteractionBroker
+from coding_agent.interaction.types import InteractionDecision, PermissionDecision, PermissionMode
 from coding_agent.models.types import ToolCall
+from coding_agent.permissions.gate import PermissionGate
+from coding_agent.persistence.journal import SessionJournal
 from coding_agent.tools.base import ToolContext, ToolLimits
 from coding_agent.tools.registry import ToolRegistry, ToolRuntime
 from coding_agent.tools.shell import BashTool, CommandPolicy
@@ -16,6 +23,7 @@ def make_runtime(
     *,
     timeout: float = 2.0,
     output_chars: int = 20_000,
+    cancellation_token: CancellationToken | None = None,
 ) -> ToolRuntime:
     registry = ToolRegistry()
     registry.register(BashTool())
@@ -23,7 +31,14 @@ def make_runtime(
         command_timeout_seconds=timeout,
         max_command_output_chars=output_chars,
     )
-    return ToolRuntime(registry, ToolContext.new(tmp_path, limits=limits))
+    return ToolRuntime(
+        registry,
+        ToolContext.new(
+            tmp_path,
+            limits=limits,
+            cancellation_token=cancellation_token,
+        ),
+    )
 
 
 def run_command(runtime: ToolRuntime, command: str):
@@ -119,6 +134,50 @@ def test_timeout_kills_process_group_and_retains_partial_output(tmp_path: Path) 
     assert not (tmp_path / "late.txt").exists()
 
 
+def test_cancellation_kills_process_group_and_retains_bounded_partial_output(
+    tmp_path: Path,
+) -> None:
+    token = CancellationToken()
+    runtime = make_runtime(
+        tmp_path,
+        timeout=10.0,
+        output_chars=20,
+        cancellation_token=token,
+    )
+    results = []
+    started_at = time.monotonic()
+    worker = threading.Thread(
+        target=lambda: results.append(
+            run_command(
+                runtime,
+                "printf 'started-output'; (sleep 5; printf late > late.txt) & wait",
+            )
+        )
+    )
+    worker.start()
+    time.sleep(0.1)
+
+    token.cancel()
+    worker.join(timeout=2.0)
+
+    assert not worker.is_alive()
+    assert time.monotonic() - started_at < 2.0
+    result = results[0]
+    assert result.success is True
+    assert result.metadata["cancelled"] is True
+    assert result.metadata["timed_out"] is False
+    assert type(result.metadata["forced"]) is bool
+    assert result.metadata["partial_output"] is True
+    assert result.data["stdout"] == "started-output"  # type: ignore[index]
+    time.sleep(0.2)
+    assert not (tmp_path / "late.txt").exists()
+
+
+def test_tool_context_rejects_non_token_cancellation_state(tmp_path: Path) -> None:
+    with pytest.raises(TypeError, match="CancellationToken"):
+        ToolContext.new(tmp_path, cancellation_token=object())  # type: ignore[arg-type]
+
+
 @pytest.mark.parametrize(
     ("command", "category"),
     [
@@ -153,3 +212,44 @@ def test_dangerous_command_requires_approval_without_side_effect(tmp_path: Path)
     assert result.error.type == "approval_required"
     assert target.exists()
     assert not (tmp_path / "side-effect.txt").exists()
+
+
+def test_permission_gate_approval_reaches_shell_without_second_policy_denial(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "target"
+    target.mkdir()
+    broker = InteractionBroker(
+        SessionJournal.create(tmp_path / "events.jsonl"),
+        session_id=str(uuid4()),
+    )
+    registry = ToolRegistry()
+    registry.register(BashTool())
+    runtime = ToolRuntime(
+        registry,
+        ToolContext.new(tmp_path),
+        permission_gate=PermissionGate(PermissionMode.ASK, broker=broker),
+    )
+    results = []
+    worker = threading.Thread(
+        target=lambda: results.append(run_command(runtime, "rm -r target")),
+        daemon=True,
+    )
+    worker.start()
+    deadline = time.monotonic() + 1.0
+    while broker.pending_request is None and time.monotonic() < deadline:
+        time.sleep(0.005)
+    request = broker.pending_request
+    assert request is not None
+
+    broker.respond(
+        InteractionDecision(
+            request_id=request.request_id,
+            choice=PermissionDecision.ALLOW_ONCE.value,
+        )
+    )
+    worker.join(timeout=1.0)
+
+    assert not worker.is_alive()
+    assert results[0].success is True
+    assert not target.exists()

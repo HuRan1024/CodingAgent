@@ -144,11 +144,37 @@ class BashTool:
                 {"category": decision.category},
             )
 
+        return self._run_command(command, context)
+
+    def run_approved(
+        self,
+        arguments: Mapping[str, JsonValue],
+        context: ToolContext,
+    ) -> ToolOutcome:
+        """Run after ToolRuntime's PermissionGate has authorized the call."""
+        return self._run_command(str(arguments["command"]), context)
+
+    def _run_command(self, command: str, context: ToolContext) -> ToolOutcome:
         maximum = context.limits.max_command_output_chars
         stdout = _BoundedText(maximum)
         stderr = _BoundedText(maximum)
         started = time.monotonic()
         process: subprocess.Popen[str] | None = None
+        token = context.cancellation_token
+        if token is not None and token.cancelled:
+            return ToolOutcome(
+                data={"exit_code": None, "stdout": "", "stderr": ""},
+                metadata={
+                    "duration_ms": 0,
+                    "timed_out": False,
+                    "cancelled": True,
+                    "forced": False,
+                    "partial_output": False,
+                    "truncated": False,
+                    "stdout_original_chars": 0,
+                    "stderr_original_chars": 0,
+                },
+            )
         try:
             process = subprocess.Popen(
                 [
@@ -176,11 +202,23 @@ class BashTool:
                 reader.start()
 
             timed_out = False
-            try:
-                process.wait(timeout=context.limits.command_timeout_seconds)
-            except subprocess.TimeoutExpired:
-                timed_out = True
-                self._terminate_process_group(process)
+            cancelled = False
+            forced = False
+            deadline = started + context.limits.command_timeout_seconds
+            while process.poll() is None:
+                if token is not None and token.cancelled:
+                    cancelled = True
+                    forced = self._terminate_process_group(process)
+                    break
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    timed_out = True
+                    forced = self._terminate_process_group(process)
+                    break
+                try:
+                    process.wait(timeout=min(0.05, remaining))
+                except subprocess.TimeoutExpired:
+                    continue
             for reader in readers:
                 reader.join()
         except (OSError, subprocess.SubprocessError) as exc:
@@ -198,6 +236,10 @@ class BashTool:
             metadata={
                 "duration_ms": duration_ms,
                 "timed_out": timed_out,
+                "cancelled": cancelled,
+                "forced": forced,
+                "partial_output": (cancelled or timed_out)
+                and (stdout.original_chars > 0 or stderr.original_chars > 0),
                 "truncated": stdout.truncated or stderr.truncated,
                 "stdout_original_chars": stdout.original_chars,
                 "stderr_original_chars": stderr.original_chars,
@@ -205,18 +247,30 @@ class BashTool:
         )
 
     @staticmethod
-    def _terminate_process_group(process: subprocess.Popen[str]) -> None:
+    def _terminate_process_group(process: subprocess.Popen[str]) -> bool:
         try:
             os.killpg(process.pid, signal.SIGTERM)
         except ProcessLookupError:
-            pass
-        try:
-            process.wait(timeout=0.5)
-            return
-        except subprocess.TimeoutExpired:
-            pass
+            return False
+        deadline = time.monotonic() + 0.5
+        while time.monotonic() < deadline:
+            process.poll()
+            if not BashTool._process_group_exists(process.pid):
+                process.wait()
+                return False
+            time.sleep(0.01)
         try:
             os.killpg(process.pid, signal.SIGKILL)
         except ProcessLookupError:
-            pass
+            process.wait()
+            return False
         process.wait()
+        return True
+
+    @staticmethod
+    def _process_group_exists(process_group_id: int) -> bool:
+        try:
+            os.killpg(process_group_id, 0)
+        except ProcessLookupError:
+            return False
+        return True

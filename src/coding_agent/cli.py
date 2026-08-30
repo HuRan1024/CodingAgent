@@ -8,15 +8,26 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from coding_agent.agent.controller import AgentController, TaskReport
+from coding_agent.application.runner import ApplicationRunner
 from coding_agent.config import (
     AgentConfig,
     ConfigurationError,
     load_project_environment,
 )
 from coding_agent.context.manager import ConversationManager
+from coding_agent.interaction.broker import InteractionBroker
+from coding_agent.interaction.types import (
+    InteractionDecision,
+    InteractionKind,
+    InteractionRequest,
+    PermissionMode,
+)
 from coding_agent.models.deepseek import DeepSeekProvider
+from coding_agent.models.streaming import ModelStreamEventKind
 from coding_agent.models.types import Message, MessageRole
-from coding_agent.observability.events import ConsoleEventSink
+from coding_agent.observability.events import AgentEvent, EventKind
+from coding_agent.observability.live_bus import LiveEventBus
+from coding_agent.permissions.gate import PermissionGate
 from coding_agent.persistence.journal import PersistenceError, SessionEventKind
 from coding_agent.persistence.store import SessionRecoveryStatus, SessionStore, SnapshotWriteError
 from coding_agent.session import SessionState
@@ -39,15 +50,19 @@ class InteractiveSession:
     def __init__(
         self,
         *,
-        controller: AgentController,
+        controller: AgentController | ApplicationRunner,
         state: SessionState,
         session_store: SessionStore | None = None,
-        controller_factory: Callable[[SessionState], AgentController] | None = None,
+        controller_factory: (
+            Callable[[SessionState], AgentController | ApplicationRunner] | None
+        ) = None,
         input_fn: Callable[[str], str] = input,
         output_fn: Callable[[str], object] = print,
     ) -> None:
-        if not callable(getattr(controller, "run_task", None)):
-            raise TypeError("controller must provide run_task()")
+        if not isinstance(controller, ApplicationRunner) and not callable(
+            getattr(controller, "run_task", None)
+        ):
+            raise TypeError("controller must be ApplicationRunner or provide run_task()")
         if not isinstance(state, SessionState):
             raise TypeError("state must be SessionState")
         if not callable(input_fn):
@@ -64,6 +79,9 @@ class InteractiveSession:
         self.controller_factory = controller_factory
         self.input_fn = input_fn
         self.output_fn = output_fn
+        self._streamed_text_parts: list[str] = []
+        self._unsubscribe_live_events: Callable[[], None] | None = None
+        self._attach_controller(controller)
 
     def handle_command(self, command: str) -> bool:
         normalized = command.strip()
@@ -144,6 +162,12 @@ class InteractiveSession:
         return True
 
     def run_task(self, task: str) -> TaskReport:
+        if isinstance(self.controller, ApplicationRunner):
+            self._streamed_text_parts.clear()
+            report = self._run_application_task(task)
+            if report.final_text != "".join(self._streamed_text_parts):
+                self._present_report(report)
+            return report
         if self.session_store is not None:
             self.session_store.ensure_title(self.state.session_id, task)
             self.session_store.append_event(
@@ -166,6 +190,66 @@ class InteractiveSession:
                 )
         self._present_report(report)
         return report
+
+    def show_event(self, event: AgentEvent) -> None:
+        if event.kind is EventKind.MODEL_STREAM_EVENT:
+            kind = event.data.get("kind")
+            delta = event.data.get("delta")
+            if kind == ModelStreamEventKind.TEXT_DELTA.value and isinstance(delta, str):
+                self._streamed_text_parts.append(delta)
+                self.output_fn(delta)
+            elif kind == ModelStreamEventKind.REASONING_DELTA.value and isinstance(delta, str):
+                self.output_fn(f"[reasoning] {delta}")
+            return
+        if event.kind is EventKind.TOOL_CALL_STARTED:
+            self.output_fn(f"Running tool: {event.data.get('tool_name', 'unknown')}")
+        elif event.kind is EventKind.TOOL_CALL_COMPLETED:
+            status = "completed" if event.data.get("success") else "failed"
+            self.output_fn(f"Tool {event.data.get('tool_name', 'unknown')} {status}.")
+        elif event.kind in {EventKind.MODEL_CALL_FAILED, EventKind.MODEL_RETRY}:
+            self.output_fn(f"Model event: {event.kind.value}.")
+
+    def request(self, request: InteractionRequest) -> InteractionDecision:
+        if not isinstance(request, InteractionRequest):
+            raise TypeError("request must be InteractionRequest")
+        self.output_fn(request.body)
+        options = "/".join(request.options)
+        prompt = f"[{options}] " if options else "response> "
+        try:
+            choice = self.input_fn(prompt).strip()
+        except EOFError:
+            return InteractionDecision(request_id=request.request_id, choice="cancel")
+        if request.options:
+            if choice not in request.options:
+                self.output_fn("Invalid choice; interaction cancelled.")
+                return InteractionDecision(request_id=request.request_id, choice="cancel")
+            return InteractionDecision(request_id=request.request_id, choice=choice)
+        if request.kind is InteractionKind.ASK_USER and choice:
+            return InteractionDecision(
+                request_id=request.request_id,
+                choice="respond",
+                response=choice,
+            )
+        return InteractionDecision(request_id=request.request_id, choice="cancel")
+
+    def _run_application_task(self, task: str) -> TaskReport:
+        runner = self.controller
+        assert isinstance(runner, ApplicationRunner)
+        runner.start(task)
+        handled_request_id: str | None = None
+        while True:
+            try:
+                return runner.wait(timeout=0.05)
+            except TimeoutError:
+                pending = runner.interaction_broker.pending_request
+                if pending is None or pending.request_id == handled_request_id:
+                    continue
+                handled_request_id = pending.request_id
+                decision = self.request(pending)
+                runner.interaction_broker.respond(decision)
+            except KeyboardInterrupt:
+                runner.cancel()
+                return runner.wait()
 
     def run(self) -> int:
         self.output_fn("CodingAgent interactive session. Use /help for commands.")
@@ -207,7 +291,10 @@ class InteractiveSession:
 
     def _require_session_lifecycle(
         self,
-    ) -> tuple[SessionStore, Callable[[SessionState], AgentController]]:
+    ) -> tuple[
+        SessionStore,
+        Callable[[SessionState], AgentController | ApplicationRunner],
+    ]:
         if self.session_store is None or self.controller_factory is None:
             raise PersistenceError("persisted session lifecycle is not configured")
         return self.session_store, self.controller_factory
@@ -215,13 +302,26 @@ class InteractiveSession:
     def _switch_session(
         self,
         state: SessionState,
-        factory: Callable[[SessionState], AgentController],
+        factory: Callable[[SessionState], AgentController | ApplicationRunner],
     ) -> None:
         controller = factory(state)
-        if not callable(getattr(controller, "run_task", None)):
-            raise TypeError("controller_factory must return a controller")
+        if not isinstance(controller, ApplicationRunner) and not callable(
+            getattr(controller, "run_task", None)
+        ):
+            raise TypeError("controller_factory must return a controller or runner")
         self.state = state
+        self._attach_controller(controller)
+
+    def _attach_controller(
+        self,
+        controller: AgentController | ApplicationRunner,
+    ) -> None:
+        if self._unsubscribe_live_events is not None:
+            self._unsubscribe_live_events()
+            self._unsubscribe_live_events = None
         self.controller = controller
+        if isinstance(controller, ApplicationRunner):
+            self._unsubscribe_live_events = controller.event_bus.subscribe(self.show_event)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -264,11 +364,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 2
 
-    event_sink = ConsoleEventSink(
-        sys.stderr,
-        sensitive_values=(config.api_key,),
-    )
-    provider = DeepSeekProvider.from_config(config, event_sink=event_sink)
     try:
         session_store = SessionStore(workspace_root)
         if arguments.resume is not None:
@@ -285,18 +380,35 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"Persistence error: {exc}", file=sys.stderr)
         return 2
 
-    def controller_factory(state: SessionState) -> AgentController:
+    def controller_factory(state: SessionState) -> ApplicationRunner:
+        bus = LiveEventBus()
+        broker = InteractionBroker(
+            session_store.journal(state.session_id),
+            session_id=state.session_id,
+            pending_request=session_store.resume(state.session_id).pending_interaction,
+        )
+        permission_gate = PermissionGate(PermissionMode.PLAN, broker=broker)
+        provider = DeepSeekProvider.from_config(config, event_sink=bus)
         runtime = create_default_runtime(
             workspace_root,
             limits=ToolLimits(command_timeout_seconds=config.command_timeout_seconds),
+            permission_gate=permission_gate,
         )
-        return AgentController(
+        controller = AgentController(
             provider=provider,
             runtime=runtime,
             state=state,
             max_iterations=config.max_iterations,
             conversation_manager=ConversationManager(),
-            event_sink=event_sink,
+            event_sink=bus,
+            permission_gate=permission_gate,
+        )
+        return ApplicationRunner(
+            controller=controller,
+            state=state,
+            session_store=session_store,
+            interaction_broker=broker,
+            event_bus=bus,
         )
 
     controller = controller_factory(recovery.state)

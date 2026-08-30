@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import cast
 
+from coding_agent.cancellation import CancellationToken
 from coding_agent.models.base import ToolSchema
 from coding_agent.models.types import JsonValue, ToolCall
 from coding_agent.permissions.gate import PermissionGate
@@ -65,6 +66,22 @@ class ToolRuntime:
     def schemas(self) -> list[ToolSchema]:
         return self.registry.schemas()
 
+    def bind_cancellation_token(self, token: CancellationToken) -> None:
+        if not isinstance(token, CancellationToken):
+            raise TypeError("token must be CancellationToken")
+        self.context = ToolContext(
+            workspace_root=self.context.workspace_root,
+            limits=self.context.limits,
+            cancellation_token=token,
+        )
+
+    def bind_permission_gate(self, permission_gate: PermissionGate) -> None:
+        if not isinstance(permission_gate, PermissionGate):
+            raise TypeError("permission_gate must be PermissionGate")
+        if self.permission_gate is not None and self.permission_gate is not permission_gate:
+            raise ValueError("runtime already uses a different permission gate")
+        self.permission_gate = permission_gate
+
     def execute(self, call: ToolCall) -> ToolResult:
         tool = self.registry.get(call.name)
         if tool is None:
@@ -101,7 +118,11 @@ class ToolRuntime:
                     {},
                 )
         try:
-            outcome = tool.run(call.arguments, self.context)
+            approved_run = getattr(tool, "run_approved", None)
+            if self.permission_gate is not None and callable(approved_run):
+                outcome = approved_run(call.arguments, self.context)
+            else:
+                outcome = tool.run(call.arguments, self.context)
         except ToolExecutionError as exc:
             result = self._failure(
                 call,
@@ -162,6 +183,8 @@ def create_default_runtime(
     workspace_root: str | Path,
     *,
     limits: ToolLimits | None = None,
+    cancellation_token: CancellationToken | None = None,
+    permission_gate: PermissionGate | None = None,
 ) -> ToolRuntime:
     """Create the deterministic runtime used by the local agent loop."""
     from coding_agent.tools.files import file_tools
@@ -172,7 +195,12 @@ def create_default_runtime(
         registry.register(tool)
     return ToolRuntime(
         registry,
-        ToolContext.new(workspace_root, limits=limits),
+        ToolContext.new(
+            workspace_root,
+            limits=limits,
+            cancellation_token=cancellation_token,
+        ),
+        permission_gate=permission_gate,
     )
 
 

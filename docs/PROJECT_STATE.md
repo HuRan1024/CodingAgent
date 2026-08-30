@@ -11,7 +11,7 @@
 
 ## 当前里程碑
 
-迭代一已经结束：Task 1 至 Task 7 的可靠 Agent 闭环、需求追踪和演示场景已完成代码与对应验证，Task 8 的全仓格式、Ruff、默认离线 pytest、覆盖率、compileall、差异和凭据/产物门禁已通过。迭代二“可靠交互工作台”的需求、架构决策和 Task 9 至 Task 15 实施顺序已于 2026 年 8 月 29 日确认并写入文档；Task 9 的严格领域契约、Task 10 的完整流式模型通道和 Task 11 的项目隔离、多会话恢复均已纳入本地提交，Task 12 的权限门、Plan 版本审批与等待式交互已实现并完成针对性验证但尚未提交。Task 13 至 Task 15 尚未实施。干净环境安装路径、视频与最终 `README.txt` 按用户决定留到迭代二之后的最终交付阶段。
+迭代一已经结束：Task 1 至 Task 7 的可靠 Agent 闭环、需求追踪和演示场景已完成代码与对应验证，Task 8 的全仓格式、Ruff、默认离线 pytest、覆盖率、compileall、差异和凭据/产物门禁已通过。迭代二“可靠交互工作台”的需求、架构决策和 Task 9 至 Task 15 实施顺序已于 2026 年 8 月 29 日确认并写入文档；Task 9 至 Task 12 已纳入本地提交，Task 13 的单 worker `ApplicationRunner`、实时事件总线、可取消工具和 plain CLI 汇合已实现并完成针对性验证但尚未提交。Task 14 和 Task 15 尚未实施。干净环境安装路径、视频与最终 `README.txt` 按用户决定留到迭代二之后的最终交付阶段。
 
 ## 当前仓库状态
 
@@ -100,11 +100,15 @@
 - Task 12 已实现只公开操作摘要、相对目标或完整命令及简短原因的 `ToolPreviewer`；调用摘要和源文件摘要仅保留在私有决策字段，文件或参数在等待审批期间变化会返回 `stale_preview` 且不执行工具。
 - Task 12 已实现线程安全、每会话单 pending 的 `InteractionBroker`：请求先写 journal 再等待，回答先持久化再唤醒；恢复请求保留原 request ID，错误 ID/选项不唤醒，取消写入拒绝性决定并使当前交互返回取消。
 - Task 12 已为 Plan 结构增加版本、摘要和当前版本批准状态；状态变化不改变结构版本，描述、验证标准或步骤集合变化会增加版本并撤销批准。`submit_plan` 把具体版本写入持久审批正文并等待，批准后当前任务从基础 `plan` 临时进入 `ask`，任务结束恢复基础模式；`ask_user` 返回结构化 tool result。
-- Task 12 已在 `ToolRuntime` 执行工具前接入权限门；修改性调用在副作用前持久化权限决定和调用意图，结果随后持久化，前置持久化失败不执行工具，结果持久化失败返回 `persistence_ambiguous`。`AgentController` 仅在显式传入权限门时注册新控制工具和启用等待态，保留现有未接线 plain CLI 的兼容路径。
+- Task 12 已在 `ToolRuntime` 执行工具前接入权限门；修改性调用在副作用前持久化权限决定和调用意图，结果随后持久化，前置持久化失败不执行工具，结果持久化失败返回 `persistence_ambiguous`。`AgentController` 仅在显式传入权限门时注册新控制工具和启用等待态；当时保留的直接 Controller 兼容路径现与 Task 13 的 plain CLI runner 接线并存。
+- Task 13 已实现线程安全 `LiveEventBus`：按发布顺序向每个订阅者发送独立的严格 `AgentEvent` 副本，单个消费者修改事件或抛出异常不会影响其他消费者或 Agent worker；总线实现现有 `EventSink` 协议且不承担持久化。
+- Task 13 已实现单活动任务 `ApplicationRunner.start/cancel/wait/close`，统一拥有当前 `SessionState`、worker、每任务独立 `CancellationToken`、`InteractionBroker` 和实时总线；busy/closed 状态明确拒绝非法启动，worker 异常映射为固定脱敏错误，用户消息与终止边界写入 journal 后更新可恢复快照。
+- Task 13 已把同一个取消令牌传入 Controller、Provider 和 `ToolContext`。Shell 在 50ms 轮询边界观察取消，先向独立进程组发送 SIGTERM，宽限期后按需 SIGKILL，并保留有界 stdout/stderr 与 `cancelled`、`forced`、`partial_output` metadata；文件修改继续完成原子替换，再在安全边界报告取消，已产生的副作用不宣称回滚。
+- Task 13 已让 plain CLI 通过同一个 ApplicationRunner 创建 `PermissionGate`、broker、journal 与实时事件总线；文本/reasoning 增量和简洁工具状态按行显示，完整流式文本不重复打印，权限、Plan 审批与 `ask_user` 使用同一个严格 `InteractionRequest` 行式回答。旧的直接 Controller 构造路径保留给兼容测试，不复制权限规则。
+- Task 13 已修正权限汇合边界：没有权限门时 `BashTool` 继续返回 `approval_required`；已有权限门时，高风险命令必须先由 gate 评估和持久化，明确批准后不会再被 Shell 的旧兜底策略二次拒绝。
 
 ## 尚未完成
 
-- Task 13：ApplicationRunner、LiveEventBus、InteractionBroker 和 Shell 主动取消；
 - Task 14：Textual TUI、会话选择、状态侧栏和 plain 后备；
 - Task 15：离线集成、持久化故障、需求追踪和文档收口；
 - 最终阶段的干净环境 README 安装路径复核、真实流式契约检查、演示视频和最终 `README.txt`。
@@ -212,10 +216,15 @@
 - Task 12 WSL Python 3.11 对同一目标集合复核，退出码为 0，结果为 `110 passed in 2.83s`。
 - Task 12 Ruff：Windows Python 未安装 Ruff，按约束没有安装或升级依赖；复用仓库现有 WSL `.venv/bin/ruff check` 检查 16 个受影响源码与测试文件，修正 1 个未使用导入和导入顺序后退出码为 0，结果为 `All checks passed!`；formatter 机械处理 7 个本任务文件后，`ruff format --check` 结果为 `16 files already formatted`。
 - Task 12 最终静态与审计：受影响源码和测试的 `python -m compileall -q` 退出码为 0；`git diff --check` 退出码为 0，仅输出本机 LF 转 CRLF 提示；新增/修改文件的 Key/Bearer 强模式扫描无命中，`.env`、pytest/ruff 缓存继续被忽略且没有被跟踪。未安装 Textual、未修改依赖声明，工作区状态只包含 Task 12 预期源码、测试和本文更新。
+- Task 13 TDD RED：`tests/unit/test_live_bus.py` 与 `tests/unit/test_application_runner.py` 首次收集分别因 `coding_agent.observability.live_bus` 和 `coding_agent.application` 不存在而得到 2 个预期错误；最小总线、runner 与取消令牌接线后，Task 13 三个主单元文件为 `22 passed`。随后单节点分别真实观察到权限批准后 Shell 仍返回 `approval_required`、完整流式文本被打印两次，以及取消文件写入缺少安全边界检查；对应最小修复后均转绿。
+- Task 13 最终 WSL Python 3.11 单元复核：`.venv/bin/python -m pytest tests/unit/test_live_bus.py tests/unit/test_application_runner.py tests/unit/test_shell_tool.py tests/unit/test_file_tools.py tests/unit/test_tool_registry.py tests/unit/test_permission_gate.py -q` 退出码为 0，结果为 `77 passed in 4.11s`。
+- Task 13 最终明确集成节点：只运行模型流取消且不保存草稿、runner 行式交互、流式文本去重、main 使用 runner、旧同步恢复、流失败恢复、会话切换、三种 CLI 会话参数、批准计划写入和 Controller 异常脱敏节点，退出码为 0，结果为 `12 passed in 1.99s`；没有运行完整集成文件或目录。
+- Task 13 Ruff 与静态验证：受影响 16 个源码/测试路径的 `.venv/bin/ruff check` 结果为 `All checks passed!`，`ruff format --check` 为 `16 files already formatted`，受影响源码和测试的 `compileall -q` 退出码为 0且无错误输出。
+- Task 13 差异与敏感信息审计：`git diff --check` 退出码为 0，仅有本机 LF 转 CRLF 提示；强模式扫描只命中既有配置读取代码和测试假值，没有发现真实凭据。未安装或升级依赖、未声明 Textual、未生成未忽略的缓存或构建产物。
 
 ## 尚未运行的较重测试
 
-Task 8 曾运行默认排除 contract 的全量 pytest 与覆盖率；Task 9 至 Task 12 按审批边界只运行受影响单元测试、明确的 Controller/恢复/权限集成节点、少量旧路径兼容回归和受影响 Ruff，没有重新运行全量 pytest、整个集成文件或目录、覆盖率、真实 DeepSeek 协议及 Agent/CLI E2E，也没有安装或升级依赖、运行人工终端验证或在新建干净环境中复核 README 安装路径。这些较重操作仍需单独授权，其中真实 API 测试会联网并产生少量费用。
+Task 8 曾运行默认排除 contract 的全量 pytest 与覆盖率；Task 9 至 Task 13 按审批边界只运行受影响单元测试、明确的 Controller/恢复/权限/取消/CLI 集成节点、少量旧路径兼容回归和受影响 Ruff，没有重新运行全量 pytest、整个集成文件或目录、覆盖率、真实 DeepSeek 协议及 Agent/CLI E2E，也没有安装或升级依赖、运行人工终端/TUI 验证或在新建干净环境中复核 README 安装路径。这些较重操作仍需单独授权，其中真实 API 测试会联网并产生少量费用。
 
 ## 已知风险
 
@@ -230,7 +239,8 @@ Task 8 曾运行默认排除 contract 的全量 pytest 与覆盖率；Task 9 至
 - 严格 Bash 会把未处理的顺序命令或管道失败视为整体失败，包括上游因 SIGPIPE 退出的管道；确需容忍时必须使用 `if`、`&&` 或 `||` 等条件结构显式表达；
 - Controller 和 Provider 使用线程安全 token 在 chunk 边界协作取消，并在观察到取消时关闭 SDK 流；若底层网络迭代器长时间阻塞在下一个 chunk，立即抢占仍取决于 Python 和 SDK；
 - 上下文估算使用字符数，不是厂商精确 token 计算；强制内容超限时会可靠终止而不是继续调用模型；
-- Task 12 的权限门、broker 和等待状态当前只在显式构造的 Controller 路径启用；plain CLI 尚未通过统一 `ApplicationRunner` 创建 broker、journal、权限门和实时事件总线，也尚未把 `persistence_ambiguous` 升级为统一应用级停止/恢复流程，该接线属于 Task 13，当前不得宣称终端用户已经获得审批界面。
+- plain CLI 已通过统一 ApplicationRunner 使用权限门、broker、journal 和实时事件总线；`LiveEventBus` 是进程内尽力实时通道，不替代 journal，也不保证进程退出后的事件重放。`persistence_ambiguous` 仍未升级为统一应用级停止/恢复状态，副作用结果持久化不确定时的端到端禁止自动重放属于 Task 15。
+- 取消是协作式安全边界：Provider 若阻塞在底层网络迭代器仍取决于 SDK 返回控制；Shell 可以终止进程组但不能撤销取消前已发生的外部副作用；文件原子替换完成后才报告取消，因此文件可能已经完整改变。
 - 迭代二范围横跨 Provider、会话、权限和 TUI，必须遵循 Task 9 至 Task 15 的依赖顺序；Textual 安装、真实 API 和完整集成仍需要用户另行授权；
 - 视频演示存在模型输出波动，需要提前固定简短场景并演练。
 
@@ -242,7 +252,7 @@ Task 8 曾运行默认排除 contract 的全量 pytest 与覆盖率；Task 9 至
 
 ## 下一项具体任务
 
-Task 12 获得独立 commit 授权并提交后，下一项为 `docs/superpowers/plans/2026-08-29-iteration-2-reliable-workbench.md` 中的 Task 13：先测试 plain/TUI 共用的 `ApplicationRunner`、可靠 journal 与实时事件总线分离、恢复待处理交互和 Shell 主动取消，再把 Task 12 的权限与等待能力接入统一应用层。Task 13 的依赖变更、commit 和后续 push 仍需分别获得明确授权。
+Task 13 获得独立 commit 授权并提交后，下一项为 `docs/superpowers/plans/2026-08-29-iteration-2-reliable-workbench.md` 中的 Task 14：声明可选 Textual TUI extra，并实现纯 view model、主布局、会话选择、审批/Plan/ask_user 弹层、Ctrl+C 与无头 Pilot 测试。任何依赖声明修改可按 Task 14 实施，但实际安装或升级 Textual 必须先提供具体命令、预计耗时与影响并获得用户单独授权；Task 14 的 commit 和后续 push 仍需分别审批。
 
 ## 更新规则
 

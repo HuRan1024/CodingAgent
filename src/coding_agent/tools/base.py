@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
+from coding_agent.cancellation import CancellationToken
 from coding_agent.models.types import (
     JsonValue,
     _clone_json_value,
@@ -74,6 +75,7 @@ class ToolLimits:
 class ToolContext:
     workspace_root: Path
     limits: ToolLimits = field(default_factory=ToolLimits)
+    cancellation_token: CancellationToken | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.workspace_root, Path):
@@ -86,6 +88,10 @@ class ToolContext:
             raise ValueError("workspace_root must be a directory")
         if not isinstance(self.limits, ToolLimits):
             raise TypeError("limits must be ToolLimits")
+        if self.cancellation_token is not None and not isinstance(
+            self.cancellation_token, CancellationToken
+        ):
+            raise TypeError("cancellation_token must be CancellationToken or None")
         object.__setattr__(self, "workspace_root", root)
 
     @classmethod
@@ -94,8 +100,13 @@ class ToolContext:
         workspace_root: str | Path,
         *,
         limits: ToolLimits | None = None,
+        cancellation_token: CancellationToken | None = None,
     ) -> ToolContext:
-        return cls(workspace_root=Path(workspace_root), limits=limits or ToolLimits())
+        return cls(
+            workspace_root=Path(workspace_root),
+            limits=limits or ToolLimits(),
+            cancellation_token=cancellation_token,
+        )
 
 
 @dataclass(slots=True)

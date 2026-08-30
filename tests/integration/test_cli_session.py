@@ -7,9 +7,14 @@ import coding_agent.cli as cli_module
 import coding_agent.config as config_module
 from coding_agent.agent.controller import AgentController, TaskReport
 from coding_agent.agent.termination import TerminationReason
+from coding_agent.application.runner import ApplicationRunner
+from coding_agent.cancellation import CancellationToken
 from coding_agent.cli import InteractiveSession
 from coding_agent.context.manager import ConversationManager
+from coding_agent.interaction.broker import InteractionBroker
+from coding_agent.interaction.types import InteractionKind, InteractionRequest
 from coding_agent.models.fake import FakeModelProvider
+from coding_agent.models.streaming import text_delta
 from coding_agent.models.types import (
     AgentPhase,
     JsonValue,
@@ -21,6 +26,8 @@ from coding_agent.models.types import (
     ToolCall,
     UsageInfo,
 )
+from coding_agent.observability.events import AgentEvent, EventKind
+from coding_agent.persistence.store import SessionStore
 from coding_agent.session import SessionState, TaskSummary
 from coding_agent.tools.base import ToolContext, ToolOutcome, ToolSpec
 from coding_agent.tools.registry import ToolRegistry, ToolRuntime
@@ -56,6 +63,61 @@ class RecordingController:
             stop_reason=TerminationReason.ASSISTANT_RESPONSE,
             iterations=1,
             final_text=f"response: {task}",
+        )
+
+
+class InteractiveController:
+    event_sink = None
+
+    def __init__(self, broker: InteractionBroker) -> None:
+        self.broker = broker
+        self.token: CancellationToken | None = None
+
+    def bind_cancellation_token(self, token: CancellationToken) -> None:
+        self.token = token
+
+    def run_task(self, task: str) -> TaskReport:
+        assert self.event_sink is not None
+        self.event_sink.emit(
+            AgentEvent.now(
+                EventKind.MODEL_STREAM_EVENT,
+                session_id=None,
+                data=text_delta("working").to_dict(),
+            )
+        )
+        request = InteractionRequest.new(
+            session_id=self.broker.session_id,
+            kind=InteractionKind.ASK_USER,
+            body="Choose one",
+            options=["yes", "no"],
+        )
+        decision = self.broker.request(request)
+        return TaskReport(
+            stop_reason=TerminationReason.ASSISTANT_RESPONSE,
+            iterations=1,
+            final_text=decision.choice,
+        )
+
+
+class StreamingController:
+    event_sink = None
+
+    def bind_cancellation_token(self, token: CancellationToken) -> None:
+        self.token = token
+
+    def run_task(self, task: str) -> TaskReport:
+        assert self.event_sink is not None
+        self.event_sink.emit(
+            AgentEvent.now(
+                EventKind.MODEL_STREAM_EVENT,
+                session_id=None,
+                data=text_delta("streamed answer").to_dict(),
+            )
+        )
+        return TaskReport(
+            stop_reason=TerminationReason.ASSISTANT_RESPONSE,
+            iterations=1,
+            final_text="streamed answer",
         )
 
 
@@ -238,6 +300,69 @@ def test_input_keyboard_interrupt_cancels_input_and_continues(tmp_path) -> None:
     assert any("cancel" in line.lower() for line in output)
 
 
+def test_interactive_session_uses_runner_for_stream_and_line_interaction(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    store = SessionStore(workspace, state_root=tmp_path / "state")
+    recovery = store.create()
+    broker = InteractionBroker(
+        store.journal(recovery.state.session_id),
+        session_id=recovery.state.session_id,
+    )
+    runner = ApplicationRunner(
+        controller=InteractiveController(broker),
+        state=recovery.state,
+        session_store=store,
+        interaction_broker=broker,
+    )
+    output: list[str] = []
+    session = InteractiveSession(
+        controller=runner,  # type: ignore[arg-type]
+        state=recovery.state,
+        session_store=store,
+        input_fn=ScriptedInput(["yes"]),
+        output_fn=output.append,
+    )
+
+    report = session.run_task("ask")
+
+    assert report.final_text == "yes"
+    assert "working" in output
+    assert any("Choose one" in line for line in output)
+
+
+def test_interactive_session_does_not_repeat_fully_streamed_final_text(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    store = SessionStore(workspace, state_root=tmp_path / "state")
+    recovery = store.create()
+    broker = InteractionBroker(
+        store.journal(recovery.state.session_id),
+        session_id=recovery.state.session_id,
+    )
+    runner = ApplicationRunner(
+        controller=StreamingController(),
+        state=recovery.state,
+        session_store=store,
+        interaction_broker=broker,
+    )
+    output: list[str] = []
+    session = InteractiveSession(
+        controller=runner,  # type: ignore[arg-type]
+        state=recovery.state,
+        session_store=store,
+        output_fn=output.append,
+    )
+
+    session.run_task("stream")
+
+    assert output == ["streamed answer"]
+
+
 def test_main_without_workspace_uses_current_directory_and_project_env(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -270,6 +395,7 @@ def test_main_without_workspace_uses_current_directory_and_project_env(
 
     def run_without_input(session: InteractiveSession) -> int:
         observed["workspace"] = session.state.workspace_root
+        observed["uses_runner"] = isinstance(session.controller, ApplicationRunner)
         return 0
 
     monkeypatch.setattr(
@@ -283,6 +409,7 @@ def test_main_without_workspace_uses_current_directory_and_project_env(
 
     assert exit_code == 0
     assert observed["workspace"] == str(workspace.resolve())
+    assert observed["uses_runner"] is True
     config = observed["config"]
     assert config.api_key == "project-file-key"
     assert config.model == "file-model"

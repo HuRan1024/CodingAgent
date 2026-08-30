@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from coding_agent.cancellation import CancellationToken
 from coding_agent.models.types import ToolCall
 from coding_agent.tools.base import ToolContext, ToolLimits
 from coding_agent.tools.files import (
@@ -14,11 +15,24 @@ from coding_agent.tools.files import (
 from coding_agent.tools.registry import ToolRegistry, ToolRuntime
 
 
-def make_runtime(tmp_path: Path, tool: object, **limit_overrides: int) -> ToolRuntime:
+def make_runtime(
+    tmp_path: Path,
+    tool: object,
+    *,
+    cancellation_token: CancellationToken | None = None,
+    **limit_overrides: int,
+) -> ToolRuntime:
     limits = ToolLimits(**limit_overrides)
     registry = ToolRegistry()
     registry.register(tool)  # type: ignore[arg-type]
-    return ToolRuntime(registry, ToolContext.new(tmp_path, limits=limits))
+    return ToolRuntime(
+        registry,
+        ToolContext.new(
+            tmp_path,
+            limits=limits,
+            cancellation_token=cancellation_token,
+        ),
+    )
 
 
 def execute(runtime: ToolRuntime, name: str, arguments: dict[str, object]):
@@ -99,6 +113,29 @@ def test_write_file_creates_parents_and_requires_explicit_overwrite(tmp_path: Pa
     assert refused.error is not None and refused.error.type == "file_exists"
     assert overwritten.success is True
     assert (tmp_path / "nested/new.txt").read_text(encoding="utf-8") == "second"
+
+
+def test_cancelled_file_write_finishes_atomic_replace_before_reporting_cancel(
+    tmp_path: Path,
+) -> None:
+    token = CancellationToken()
+    token.cancel()
+    runtime = make_runtime(
+        tmp_path,
+        WriteFileTool(),
+        cancellation_token=token,
+    )
+
+    result = execute(
+        runtime,
+        "write_file",
+        {"path": "complete.txt", "content": "complete contents"},
+    )
+
+    assert result.success is False
+    assert result.error is not None
+    assert result.error.type == "cancelled"
+    assert (tmp_path / "complete.txt").read_text(encoding="utf-8") == "complete contents"
 
 
 def test_replace_text_is_atomic_and_requires_exact_match_count(tmp_path: Path) -> None:

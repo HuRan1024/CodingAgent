@@ -90,11 +90,12 @@ class AgentController:
                 and runtime.permission_gate is not permission_gate
             ):
                 raise ValueError("runtime already uses a different permission gate")
-            runtime.permission_gate = permission_gate
+            runtime.bind_permission_gate(permission_gate)
         self.permission_gate = permission_gate
         self._register_control_tools()
         self._machine = AgentStateMachine(AgentPhase.INITIALIZING)
         self._cancellation_token = CancellationToken()
+        self.runtime.bind_cancellation_token(self._cancellation_token)
         self._files_changed: list[str] = []
         self._verification_commands: list[str] = []
         self._verification_results: list[str] = []
@@ -117,6 +118,12 @@ class AgentController:
 
     def cancel(self) -> None:
         self._cancellation_token.cancel()
+
+    def bind_cancellation_token(self, token: CancellationToken) -> None:
+        if not isinstance(token, CancellationToken):
+            raise TypeError("token must be CancellationToken")
+        self._cancellation_token = token
+        self.runtime.bind_cancellation_token(token)
 
     def run_task(self, task: str) -> TaskReport:
         try:
@@ -403,7 +410,7 @@ class AgentController:
         }:
             self._transition(target)
         if decision.reason is TerminationReason.USER_CANCELLED:
-            self._cancellation_token = CancellationToken()
+            self.bind_cancellation_token(CancellationToken())
         return TaskReport(
             stop_reason=decision.reason or TerminationReason.INTERNAL_ERROR,
             iterations=self.state.iteration_count,

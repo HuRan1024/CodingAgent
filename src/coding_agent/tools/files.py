@@ -96,6 +96,11 @@ def _atomic_write(path: Path, content: str) -> None:
                 pass
 
 
+def _raise_if_cancelled(context: ToolContext) -> None:
+    if context.cancellation_token is not None and context.cancellation_token.cancelled:
+        raise ToolExecutionError("cancelled", "tool execution was cancelled")
+
+
 class ListDirectoryTool:
     spec = ToolSpec(
         name="list_directory",
@@ -246,6 +251,7 @@ class WriteFileTool:
             raise ToolExecutionError("not_a_file", "path is not a file", {"path": display_path})
         content = str(arguments["content"])
         _atomic_write(path, content)
+        _raise_if_cancelled(context)
         return ToolOutcome(data={"path": display_path, "characters_written": len(content)})
 
 
@@ -283,6 +289,7 @@ class ReplaceTextTool:
             )
         new_content = content.replace(old_text, str(arguments["new_text"]))
         _atomic_write(path, new_content)
+        _raise_if_cancelled(context)
         return ToolOutcome(data={"replacements": actual})
 
 
