@@ -31,6 +31,14 @@ class ModelStreamEventKind(StrEnum):
     FINISH = "finish"
 
 
+def _require_nonempty_delta(value: object, name: str) -> str:
+    if not isinstance(value, str):
+        raise TypeError(f"{name} must be a string")
+    if value == "":
+        raise ValueError(f"{name} must not be empty")
+    return value
+
+
 @dataclass(slots=True)
 class ModelStreamEvent:
     """A closed, JSON-serializable variant in the model stream protocol."""
@@ -49,7 +57,7 @@ class ModelStreamEvent:
             ModelStreamEventKind.TEXT_DELTA,
             ModelStreamEventKind.REASONING_DELTA,
         }:
-            self.delta = _require_nonempty_string(self.delta, "ModelStreamEvent.delta")
+            self.delta = _require_nonempty_delta(self.delta, "ModelStreamEvent.delta")
             self._reject_present("index", "call_id", "name", "usage", "finish_reason")
             return
 
@@ -62,7 +70,7 @@ class ModelStreamEvent:
 
         if self.kind is ModelStreamEventKind.TOOL_CALL_DELTA:
             self.index = _require_nonnegative_int(self.index, "ModelStreamEvent.index")
-            self.delta = _require_nonempty_string(self.delta, "ModelStreamEvent.delta")
+            self.delta = _require_nonempty_delta(self.delta, "ModelStreamEvent.delta")
             self._reject_present("call_id", "name", "usage", "finish_reason")
             return
 

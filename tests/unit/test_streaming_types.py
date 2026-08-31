@@ -55,6 +55,20 @@ def test_model_stream_event_round_trip_is_json_serializable(event: ModelStreamEv
 @pytest.mark.parametrize(
     "factory",
     [
+        lambda: text_delta(" "),
+        lambda: reasoning_delta("\n"),
+        lambda: tool_delta(index=0, arguments_delta="\t"),
+    ],
+)
+def test_model_stream_event_preserves_whitespace_only_deltas(factory) -> None:
+    event = factory()
+
+    assert ModelStreamEvent.from_dict(event.to_dict()) == event
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
         lambda: text_delta(""),
         lambda: reasoning_delta(""),
         lambda: tool_start(index=-1, call_id="call-1", name="read_file"),

@@ -142,11 +142,13 @@ Task 8 离线质量门禁使用 WSL Python 3.11.16：`ruff format --check .` 和
 
 2026 年 8 月 30 日经用户授权完成 Task 15 全面验证。默认全量 pytest 使用 WSL Python 3.11.16，结果为 `398 passed, 12 deselected in 45.19s`；覆盖率复跑为 `398 passed, 12 deselected in 48.25s`，总覆盖率 88%。全仓 formatter 为 `115 files already formatted`，Ruff 为 `All checks passed!`，compileall 与差异检查退出码为 0。
 
-同日真实 `deepseek-v4-flash` 联合运行 12 个 contract/E2E：首轮为 `3 passed, 9 failed`，据真实 SDK chunk 补充续块 `type=None` 回归并最小修复后为 `8 passed, 4 failed in 112.21s`。通过项覆盖文本流、thinking/reasoning 回放、简单与嵌套工具参数、`finish_task` 和工具结果回传；4 个失败项当时仍使用迭代一 legacy Controller，不能都归因为远端流。后续把 E2E 迁移到实际 PermissionGate/ApplicationRunner/InteractionBroker/SessionStore，并为生产上下文加入固定工作流约束；成功闭环和 plain CLI 的迁移后代表复跑多次观察到 `update_plan` 参数 JSON 中途结束且无 finish/usage，其余两个迁移后节点尚未单独复跑。核心当时以 `invalid_response` 安全停止，没有保存 assistant 草稿、执行部分参数或泄漏 API Key；随后增加的 `incomplete_stream` 边界只重试当前模型轮次一次，离线恢复测试已通过但尚未真实复跑。当前四个 E2E 应标记为“尚无全绿证据”，不得写成“全部因远端失败”“未验证”或“已通过”。
+同日真实 `deepseek-v4-flash` 联合运行 12 个 contract/E2E：首轮为 `3 passed, 9 failed`，据真实 SDK chunk 补充续块 `type=None` 回归并最小修复后为 `8 passed, 4 failed in 112.21s`。通过项覆盖文本流、thinking/reasoning 回放、简单与嵌套工具参数、`finish_task` 和工具结果回传；4 个失败项当时仍使用迭代一 legacy Controller，不能都归因为远端流。后续把 E2E 迁移到实际 PermissionGate/ApplicationRunner/InteractionBroker/SessionStore，并为生产上下文加入固定工作流约束；当时成功闭环和 plain CLI 的迁移后代表复跑仍观察到工具参数流失败，核心安全停止且没有执行半成品。
 
 不完整流恢复采用快速、小范围回归：6 个新增或调整节点先得到 `6 failed`，最小实现后为 `6 passed in 0.42s`；WSL Python 3.11 最终运行 assembler、Controller、TUI reducer、plain CLI 和需求矩阵为 `49 passed in 4.54s`，受影响 9 文件 Ruff 与格式检查通过，compileall 退出码为 0。该离线复核本身只能证明重试边界的确定性行为，随后真实代表节点的结果另记如下。
 
-随后经用户单独授权复跑迁移后的真实成功闭环，结果为 `1 failed in 52.84s`。前两轮 3 个只读工具调用完整成功，第三轮 `update_plan` 参数流在描述字段中途停止并直接映射为 `invalid_response`；事件中没有 `MODEL_RETRY`，表明异常发生在 SDK chunk 转内部事件的解析阶段，而非 assembler 检测缺 finish 的阶段。该节点没有执行部分计划参数，也没有继续运行其他真实 E2E；需要先补充脱敏原因码再决定下一次真实诊断。
+随后经用户单独授权复跑迁移后的真实成功闭环，结果为 `1 failed in 52.84s`。原始 SSE 诊断最终确认失败帧是工具 JSON 参数中的单个空格，而事件构造错误地以 `strip()` 判空；它不是非法 SDK 对象或厂商字段。三类增量现只拒绝真正的空字符串，并由单元测试覆盖空格、换行和制表符往返。修复后的完整生产 Agent 探针连续 13 次真实模型调用成功，完成 16 次工具调用、4 次计划更新和正式 `finish_task`，最终隔离项目测试为 `3 passed in 0.15s`；全部响应都有 finish、usage 和 `[DONE]`，零 parser/model failure。模型可见的 `update_plan` 提示与 Schema 也已对齐现有严格状态迁移，包括 blocked 的恢复和 completed 的重开规则，避免模型因非法跳转或多个 `in_progress` 反复被拒。
+
+2026 年 8 月 31 日正式 plain CLI 代表节点使用显式 `-m contract` 运行，结果为 `1 passed in 43.58s`。该节点真实启动 `python -m coding_agent.cli`，完成只读任务、计划审批和 `finish_task`，断言无 `Task stopped`、无内部事件泄漏、无 API Key 泄漏且受保护文件不变。失败恢复和连续双任务两个专门 E2E 尚未在 P0 修复后复跑，因此不以代表节点替代其独立证据。
 
 ## 5. 迭代二测试矩阵
 

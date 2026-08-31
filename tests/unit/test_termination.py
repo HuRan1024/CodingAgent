@@ -141,6 +141,24 @@ def test_update_plan_tool_updates_session_plan_through_runtime(tmp_path):
     ]
 
 
+def test_update_plan_schema_explains_status_transitions_to_the_model() -> None:
+    schema = UpdatePlanTool.spec.to_api_schema()
+    description = schema["function"]["description"]
+    status_description = schema["function"]["parameters"]["properties"]["items"]["items"][
+        "properties"
+    ]["status"]["description"]
+
+    assert "pending -> in_progress -> completed" in description
+    assert "at most one in_progress" in description
+    assert "Do not add a meta item" in description
+    assert "New items cannot start as completed" in status_description
+    assert (
+        "blocked item must return to pending or in_progress before completed" in description.lower()
+    )
+    assert "completed item may stay completed or reopen as in_progress" in description.lower()
+    assert "New items may start as pending, in_progress, or blocked" in status_description
+
+
 def test_update_plan_tool_returns_structured_error_for_invalid_transition(tmp_path):
     state = SessionState.new(tmp_path)
     manager = PlanManager(state)

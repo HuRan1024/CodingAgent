@@ -185,6 +185,13 @@ def test_configured_system_prompt_precedes_task_without_mutating_session() -> No
     )
     assert "submit_plan" in (context[0].content or "")
     assert "finish_task" in (context[0].content or "")
+    assert "pending -> in_progress -> completed" in (context[0].content or "")
+    assert "at most one in_progress" in (context[0].content or "")
+    assert "New items may start as pending, in_progress, or blocked" in (context[0].content or "")
+    prompt = (context[0].content or "").lower()
+    assert "blocked item must return to pending or in_progress before completed" in prompt
+    assert "completed item may stay completed or reopen as in_progress" in prompt
+    assert "Do not add a meta plan item" in (context[0].content or "")
     assert [message.to_dict() for message in state.messages] == original_messages
 
 

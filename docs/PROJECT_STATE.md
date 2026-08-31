@@ -6,12 +6,12 @@
 - 用途：为用户和新的 AI 会话提供唯一、最新的实施状态与交接信息
 - 适用范围：当前分支、已完成工作、验证记录、风险和下一步
 - 当前状态：活动文档
-- 最后更新时间：2026-08-30
+- 最后更新时间：2026-08-31
 - 权威内容：实际进度；计划安排以 `docs/ROADMAP.md` 为准
 
 ## 当前里程碑
 
-迭代一 Task 1 至 Task 8 已结束。迭代二 Task 9 至 Task 14 已纳入本地提交；Task 15 已完成成功闭环、流中断、持久化歧义、多会话隔离、REQ-001 至 REQ-030 自动追踪、系统工作流约束和文档收口实现，全面离线门禁已通过，当前工作区尚未提交。真实 DeepSeek 的 8 个协议节点通过；联合运行中的 4 个旧 E2E 当时仍使用 legacy Controller，迁移后重新运行的成功闭环与 plain CLI 代表场景复现了无 finish 的不完整工具参数流，其余迁移后节点尚未全部复跑，因此当前 4 个 Agent/CLI E2E 只能标记为“尚无全绿证据”，不能归为同一个已证明的远端原因。核心拒绝保存或执行半成品，并已增加当前模型轮次最多一次的安全重试。干净环境安装复核、视频、最终 `README.txt` 和 ZIP 仍属于后续最终交付阶段。
+迭代一 Task 1 至 Task 8 和迭代二 Task 9 至 Task 15 已完成实现并纳入本地提交。Task 15 的全面离线门禁已通过。提交后针对真实 DeepSeek `Model error` 的 P0 诊断确认：SDK 会合法产生只包含空白字符的文本、reasoning 或工具参数增量，核心事件类型错误地用 `strip()` 将其判为空；同时模型可见的 `update_plan` 契约没有完整说明严格状态迁移。两项最小修复已通过单元回归、13 轮真实生产 Agent 闭环和正式 plain CLI E2E；当前修复尚未提交。其余两个迁移后 Agent E2E 尚未复跑，干净环境安装复核、人工 TUI、视频、最终 `README.txt` 和 ZIP 仍属于后续最终交付阶段。
 
 ## 当前仓库状态
 
@@ -118,11 +118,13 @@
 - Task 15 已把 REQ-020 至 REQ-030 提升为当前必须需求，并扩展自动矩阵至 REQ-001 至 REQ-030；每项均引用现存组件、正常路径和失败或边界测试。
 - Task 15 真实协议复核发现 DeepSeek SDK 的工具参数续块会保留 `index`，但把已在首块给出的 `id`、`name` 和 `type` 置为 `None`；Provider 现只对已开始的同一调用接受该合法续块，首块和其他工具类型仍严格拒绝。
 - Task 15 为生产 CLI/TUI 的 `ConversationManager` 注入固定、非持久化的系统工作流约束，明确 Plan 只读探索、`update_plan`、`submit_plan`、审批、执行、验证和 `finish_task` 顺序；系统约束计入上下文预算但不污染 `SessionState`。plain CLI 默认终端把同一响应的文本 delta 连续写在一行，避免逐 token 换行；注入式测试输出保持原接口。
+- P0 真实 API 诊断已用原始 SSE 证明 DeepSeek 会在合法流中把单个空格、换行或制表符作为独立增量；`ModelStreamEvent` 现只拒绝真正的空字符串，完整保留空白文本、reasoning 和工具 JSON 参数片段，其他标识符仍使用去空白后的严格非空校验。
+- P0 同时把 `PlanManager` 的既有严格约束完整暴露给模型：常规路径按 `pending -> in_progress -> completed` 推进、最多一个 `in_progress`、新项可从 pending/in_progress/blocked 开始但不得直接 completed、blocked 必须先恢复为 pending 或 in_progress 才能完成、completed 只能保持或重开为 in_progress，且不得为建立或提交计划创建元计划项；没有放宽核心状态机。
 
 ## 尚未完成
 
 - 最终阶段的干净环境 README 安装路径复核、人工 Linux 终端/TUI 检查、演示视频、1000 汉字以内 `README.txt`、公开仓库检查和 ZIP；
-- 当前真实 DeepSeek stream-first Agent/CLI E2E 没有全绿证据：迁移后复跑的成功闭环和 plain CLI 代表场景中，SDK 迭代多次在 `update_plan` 参数 JSON 中途结束且未给出 finish/usage；持久证据没有保留原始 SSE，故尚不能断言一定由服务端发送 `[DONE]`，也不能排除 SDK 边界问题。必须保留失败现场，不得把历史迭代一通过记录冒充本轮通过。
+- 迁移后的失败恢复和连续双任务两个真实 Agent E2E 尚未在本次 P0 修复后复跑；现有 13 轮真实 Agent 成功闭环和正式 CLI E2E 已覆盖生产 Provider、计划审批、工具执行与完成路径，但不能替代这两个专门场景。
 
 ## 最近验证
 
@@ -143,6 +145,15 @@
 - 不完整流恢复最终离线复核：Windows Python 运行四个受影响文件和需求矩阵为 `49 passed in 1.41s`，该解释器没有 Ruff 模块且未安装依赖；复用 WSL Python 3.11 `.venv` 后 formatter 机械处理 3 个文件，受影响 9 文件格式检查和 Ruff 均通过，同一测试集合为 `49 passed in 4.54s`，`compileall -q src tests` 退出码为 0。
 - 本地 commit 前再次使用既有 WSL Python 3.11 环境复核：`ruff format --check .` 为 `115 files already formatted`，`ruff check .` 为 `All checks passed!`，assembler、Controller、plain CLI、TUI reducer 和需求矩阵五个测试文件为 `49 passed in 4.35s`，`compileall -q src tests` 退出码为 0；该复核不联网、未调用真实 API，也未安装或升级依赖。
 - 不完整流恢复真实代表复跑经用户单独授权，只执行成功闭环节点，结果为 `1 failed in 52.84s`。前两轮共 3 个 `read_file` 调用完整返回 finish/usage 并成功执行；第三轮先产生普通文本，再开始 `update_plan` 参数并在描述字段中途停止，随后直接得到 `invalid_response`，没有 `MODEL_RETRY`。这证明本次错误发生在 DeepSeek SDK chunk 转项目事件的解析边界，早于 assembler 的“流结束但缺 finish”分类；当前单次重试没有覆盖该形态。现场保存在已忽略的 `tests/.demo_runs/20260830T143710Z-success-49eba467`，没有再次调用其他真实节点。
+- P0 原始协议探针连续执行 3 次真实 `update_plan` 流，均为 HTTP 200、完整 `finish_reason=tool_calls`、usage 和 `[DONE]`，合计 312 个原始帧且生产解析器零错误；它确认续块省略已在首块给出的工具元数据属于正常协议形态。
+- P0 完整生产路径原始探针首次在第 3 次模型请求的第 23 帧复现 `invalid_response`；该帧是工具 JSON 参数中语义有效的单个空格，之后连接结束且没有 finish/usage/`[DONE]`。离线回放证明旧 `ModelStreamEvent` 因 `value.strip()` 拒绝该帧；修复后同一 23 帧全部可解析，并由 assembler 正确分类为 `incomplete_stream`，从而进入既有安全重试边界。
+- P0 空白增量 TDD RED 为 `4 failed, 32 passed in 1.10s`；仅把三类 delta 改为“拒绝 `""`、保留空白”后，同一集合为 `36 passed in 0.17s`。首轮真实修复复跑连续完成 9 次模型调用，零 parser/model failure，但暴露模型反复违反严格计划状态迁移并以 `consecutive_errors` 结束。
+- P0 计划契约 TDD RED 为 `2 failed`，分别证明系统提示和工具 Schema 缺少状态迁移说明；补充模型可见契约后为 `2 passed in 0.13s`。streaming、Provider、context、plan、Controller、plain CLI 和 TUI reducer 的定向联合回归为 `168 passed in 2.16s`。
+- 提交前独立审查确认空白 delta 边界正确，但指出模型契约遗漏公开的 blocked 恢复和 completed 重开分支，并建议让 reasoning 空白经过 Provider 适配层。新增三项断言先得到 `2 failed, 1 passed in 1.36s`，补充与 `PlanManager` 一致的说明并扩展 Provider 回归后为 `3 passed in 0.21s`；没有修改状态机、重试或工具执行边界。
+- 两项修复后的真实生产 Agent 探针成功完成 13 次连续模型调用、16 次工具调用和 4 次计划更新，最终 `stop_reason=success`；13 个原始响应均含 `finish_reason=tool_calls`、usage 和 `[DONE]`，零 EOF、transport error、model failure 或 retry。隔离演示项目最终使用 `python3 -m pytest scenario_tests.py -q` 得到 `3 passed in 0.15s`，只修改预期的 `src/demo_app.py`。现场保存在已忽略的 `tests/.demo_runs/20260831T031537Z-raw-agent-probe-43614100`。
+- 正式 CLI 真实 E2E 使用 `python -m pytest -m contract tests/contract/test_live_agent_e2e.py::test_live_cli_entry_completes_and_does_not_leak_api_key -q -s`，退出码 0，结果为 `1 passed in 43.58s`；测试实际启动 `python -m coding_agent.cli`，完成只读计划、审批和 `finish_task`，没有 `Task stopped`、内部终止事件或 API Key 泄漏，受保护文件未改变。第一次遗漏 `-m contract` 的命令只得到 `1 deselected in 1.17s`，没有发起 API 请求。
+- P0 收口复用既有 WSL Python 3.11 环境：审查修正后的 7 个受影响源码/测试文件 `ruff check` 为 `All checks passed!`，`ruff format --check` 为 `7 files already formatted`；streaming、Provider、context、plan、Controller、plain CLI 和 TUI reducer 的最新定向回归退出码为 0，结果为 `168 passed in 6.55s`。首次在受限沙箱中创建 WSL 实例因 `E_ACCESSDENIED` 未启动检查；一次中间格式检查仅要求机械格式化两条测试断言且未启动 pytest，随后用相同离线门禁完成。全程未联网、未调用 API、未安装依赖。
+- 独立审查复核判定可合并，未发现 Critical 或 Important 问题；审查者独立运行四个相关单元文件为 `83 passed in 1.32s`，`git diff --check HEAD --` 退出码为 0。最终 `compileall`、差异检查和强凭据模式扫描均以退出码 0 完成；`.env`、原始探针、真实运行现场和 `.coverage` 继续被 `.gitignore` 覆盖且未跟踪，工作区只有 9 个预期修改文件。
 - 提交前凭据/产物审计：`.env`、`tests/.demo_runs/`、`.coverage` 和 pytest/Ruff 缓存均被 `.gitignore` 覆盖且未跟踪；实际 `DEEPSEEK_API_KEY` 已加载但与全部已跟踪及未忽略文件的匹配数为 0。强模式扫描仅命中普通英文中的 `sk-` 假阳性，没有私钥、Bearer Token 或真实 Key；未跟踪文件只有 Task 15 预期的 recorder、presentation 和离线集成测试。
 
 - TDD RED：`python -m pytest tests/unit/test_types.py -q` 首次退出码为 1，因 `ModuleNotFoundError: coding_agent` 在收集阶段失败，符合包尚未实现的预期；
@@ -260,7 +271,7 @@
 
 ## 尚未运行的较重测试
 
-Task 15 已获批并运行默认全量 pytest、全量覆盖率、12 个真实 DeepSeek contract/E2E 的联合复跑，以及成功闭环和 plain CLI 的迁移后诊断复跑；没有运行人工 Linux 终端 TUI、真实终端动态 resize，也没有在新建干净环境中复核 README 安装路径。4 个迁移后 E2E 尚未作为一组重新运行；不完整流单次重试已复跑一个真实成功闭环，但本次在更早的 SDK chunk 解析边界以 `invalid_response` 失败且没有触发重试，因此仍不能列为通过。Task 14 只安装了用户明确授权的 Textual extra，本轮没有安装或升级依赖。
+Task 15 已获批并运行默认全量 pytest、全量覆盖率和 12 个真实 DeepSeek contract/E2E 联合复跑。P0 修复后另行运行了原始协议探针、完整生产 Agent 探针和正式 plain CLI E2E；没有重跑完整 12 节点组、失败恢复 E2E、连续双任务 E2E、全量 pytest 或覆盖率。仍未运行人工 Linux 终端 TUI、真实终端动态 resize，也没有在新建干净环境中复核 README 安装路径。本轮没有安装或升级依赖。
 
 ## 已知风险
 
@@ -268,8 +279,8 @@ Task 15 已获批并运行默认全量 pytest、全量覆盖率、12 个真实 D
 - WSL 系统默认 Python 仍为 3.8.10，项目验证必须显式使用 uv 管理的 Python 3.11 或仓库 `.venv`；
 - WSL 中原有 GitLab APT 软件源签名已过期，未来执行 `apt-get update` 会出现警告，但不影响当前 uv 环境；
 - DeepSeek 真实文本流、thinking/reasoning 回放、工具续块、嵌套计划、完成参数和工具结果第二轮回传均已通过；交错多工具的确定性边界、错误响应和重试仍主要由本地替身覆盖。thinking 仍默认关闭，Task 10 没有增加全局配置或 CLI 开关；
-- `deepseek-v4-flash` 在本轮复杂 Agent 工具参数流中多次未返回 finish/usage 就结束。当前把该边界区分为 `incomplete_stream`，丢弃当前实时草稿并只重试同一模型轮次一次；两次均不完整才停止。任何重试都发生在新 assistant 和工具调用提交或执行之前，不重放既有工具；真实效果仍需复跑，且不能消除服务或 SDK 持续异常的风险；
-- 最新真实成功闭环还观察到另一种边界：SDK chunk 转换在部分 `update_plan` 参数之后直接产生 `invalid_response`，现有脱敏事件无法区分是 choices、delta、tool call index/type/function 还是其他字段形态不符合适配器约束。该错误同样发生在工具执行前，但不得在缺少字段级证据时直接放宽解析或扩大自动重试；
+- `deepseek-v4-flash` 曾在复杂工具参数流中未返回 finish/usage 就结束；当前把该边界分类为 `incomplete_stream`，丢弃当前实时草稿并只重试同一模型轮次一次。任何重试都发生在新 assistant 和工具调用提交或执行之前，不重放既有工具；服务或网络连续异常仍可能在安全重试耗尽后停止。
+- 原先被误报为 `invalid_response` 的单空格增量已由原始 SSE 定位并修复；修复后的 13 轮 Agent 与正式 CLI 真实验证均未再出现该错误。真实模型输出仍有随机性，专门的失败恢复和连续双任务 E2E 尚未复跑，不能据此宣称所有远端故障已消失。
 - Bash 子进程不是完整沙箱，必须准确说明安全边界；
 - CommandPolicy 只识别明确危险模式，未识别 Shell 命令理论上仍可访问工作区外资源；
 - 当前验证证据按工具类型和结构化结果识别，并不解析任意命令语义；退出码为 0 只能证明该命令成功执行，不能单独证明任务逻辑正确；
@@ -279,7 +290,7 @@ Task 15 已获批并运行默认全量 pytest、全量覆盖率、12 个真实 D
 - plain CLI 与 TUI 已通过统一 ApplicationRunner 使用权限门、broker、journal 和实时事件总线；`LiveEventBus` 是进程内尽力实时通道，不替代 journal。关键 assistant、plan 和 tool facts 通过独立 recorder 写 journal；`persistence_ambiguous` 已有立即停止和禁止自动重放的端到端测试。
 - 取消是协作式安全边界：Provider 若阻塞在底层网络迭代器仍取决于 SDK 返回控制；Shell 可以终止进程组但不能撤销取消前已发生的外部副作用；文件原子替换完成后才报告取消，因此文件可能已经完整改变。
 - Textual 8.2.8 的 `Pilot.resize_terminal()` 在当前含隐藏复杂侧栏的控件树上存在 idle 等待不稳定；最终无头测试改为稳定宽终端挂载后直接验证应用响应式边界和窄面板 action。真实 `on_resize` 仍调用同一边界，但人工 Linux 终端动态 resize 尚未运行，不能据此宣称已完成人工兼容性验证。
-- 迭代二 Task 9 至 Task 15 已完成实现与离线门禁；人工 TUI、干净安装和最终交付仍需要用户另行授权，真实 E2E 需要在远端流稳定后重新取得全绿证据；
+- 迭代二 Task 9 至 Task 15 已完成实现与离线门禁；P0 修复已取得真实 Agent 与 CLI 代表证据，但尚未提交。人工 TUI、干净安装和最终交付仍需要用户另行授权；
 - 视频演示存在模型输出波动，需要提前固定简短场景并演练。
 
 ## 未决事项
@@ -290,7 +301,7 @@ Task 15 已获批并运行默认全量 pytest、全量覆盖率、12 个真实 D
 
 ## 下一项具体任务
 
-先增加不含 SDK 对象或原始内容的 chunk 解析原因码，再请求同一真实成功闭环复跑授权；只有字段级证据表明错误属于可安全丢弃的当前模型轮次，才决定是否把该原因纳入单次重试。之后再评估迁移后四个 E2E、提交前审计和 Task 15 本地 commit；commit 与 push 仍分别审批。
+完成 P0 修复的静态检查、敏感信息与工作区审计后，提交修复需要用户单独审批。随后进入最终交付准备：按需复跑失败恢复和连续双任务真实 E2E，执行人工 Linux TUI/动态 resize、干净安装复核，并制作视频、`README.txt` 和 ZIP；commit 与 push 仍分别审批。
 
 ## 更新规则
 

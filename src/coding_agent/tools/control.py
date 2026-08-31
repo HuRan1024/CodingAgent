@@ -58,6 +58,14 @@ _PLAN_ITEM_SCHEMA: dict[str, JsonValue] = {
         "status": {
             "type": "string",
             "enum": [status.value for status in PlanStatus],
+            "description": (
+                "Use pending -> in_progress -> completed for the normal path. New items may "
+                "start as pending, in_progress, or blocked. New items cannot start as "
+                "completed. A blocked item must return to pending or in_progress before "
+                "completed; a "
+                "completed item may stay completed or reopen as in_progress. At most one "
+                "item may be in_progress."
+            ),
         },
         "verification": {"type": "string", "minLength": 1},
     },
@@ -69,7 +77,15 @@ _PLAN_ITEM_SCHEMA: dict[str, JsonValue] = {
 class UpdatePlanTool:
     spec = ToolSpec(
         name="update_plan",
-        description="Create or atomically update the complete task plan.",
+        description=(
+            "Create or atomically update the complete task plan. Use pending -> "
+            "in_progress -> completed and keep at most one in_progress item. When advancing, "
+            "complete the current item and start the next in the same update. Do not add a "
+            "meta item for creating, updating, or submitting the plan. New items may start "
+            "as pending, in_progress, or blocked, but never completed. A blocked item must "
+            "return to pending or in_progress before completed; a completed item may stay "
+            "completed or reopen as in_progress."
+        ),
         parameters={
             "type": "object",
             "properties": {

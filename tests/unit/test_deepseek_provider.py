@@ -176,6 +176,22 @@ def _content_chunk(content: str) -> SimpleNamespace:
     )
 
 
+def _reasoning_chunk(reasoning_content: str) -> SimpleNamespace:
+    return SimpleNamespace(
+        choices=[
+            SimpleNamespace(
+                delta=SimpleNamespace(
+                    content=None,
+                    reasoning_content=reasoning_content,
+                    tool_calls=None,
+                ),
+                finish_reason=None,
+            )
+        ],
+        usage=None,
+    )
+
+
 def test_provider_serializes_internal_messages_and_disables_thinking() -> None:
     client = RecordingClient(_response(content="done"))
     provider = DeepSeekProvider(client=client, model="deepseek-v4-flash")
@@ -316,6 +332,74 @@ def test_provider_accepts_tool_argument_deltas_with_null_continuation_metadata()
 
     response = provider.complete([Message(role=MessageRole.USER, content="inspect")], [])
 
+    assert [call.to_dict() for call in response.message.tool_calls] == [
+        {"id": "call-1", "name": "read_file", "arguments": {"path": "README.md"}}
+    ]
+
+
+def test_provider_preserves_whitespace_only_stream_deltas() -> None:
+    chunks = _response(
+        content="hello",
+        tool_calls=[_tool_call(0, "call-1", "read_file", '{"path":')],
+        finish_reason="tool_calls",
+    )
+    chunks.insert(1, _content_chunk(" "))
+    chunks.insert(2, _content_chunk("world"))
+    chunks.insert(3, _reasoning_chunk("think"))
+    chunks.insert(4, _reasoning_chunk(" "))
+    chunks.insert(5, _reasoning_chunk("through"))
+    chunks.insert(
+        6,
+        SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    delta=SimpleNamespace(
+                        content=None,
+                        reasoning_content=None,
+                        tool_calls=[
+                            SimpleNamespace(
+                                index=0,
+                                id=None,
+                                type=None,
+                                function=SimpleNamespace(name=None, arguments=" "),
+                            )
+                        ],
+                    ),
+                    finish_reason=None,
+                )
+            ],
+            usage=None,
+        ),
+    )
+    chunks.insert(
+        7,
+        SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    delta=SimpleNamespace(
+                        content=None,
+                        reasoning_content=None,
+                        tool_calls=[
+                            SimpleNamespace(
+                                index=0,
+                                id=None,
+                                type=None,
+                                function=SimpleNamespace(name=None, arguments='"README.md"}'),
+                            )
+                        ],
+                    ),
+                    finish_reason=None,
+                )
+            ],
+            usage=None,
+        ),
+    )
+    provider = DeepSeekProvider(client=RecordingClient(chunks), model="deepseek-v4-flash")
+
+    response = provider.complete([Message(role=MessageRole.USER, content="inspect")], [])
+
+    assert response.message.content == "hello world"
+    assert response.message.reasoning_content == "think through"
     assert [call.to_dict() for call in response.message.tool_calls] == [
         {"id": "call-1", "name": "read_file", "arguments": {"path": "README.md"}}
     ]
