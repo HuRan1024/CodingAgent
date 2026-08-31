@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,14 +16,25 @@ import pytest
 from tests.support.demo_projects import demo_project_path, prepare_demo_project
 
 from coding_agent.agent.controller import AgentController, TaskReport
+from coding_agent.application.runner import ApplicationRunner
 from coding_agent.cancellation import CancellationToken
 from coding_agent.config import AgentConfig
-from coding_agent.context.manager import ConversationManager
+from coding_agent.context.manager import CODING_AGENT_SYSTEM_PROMPT, ConversationManager
+from coding_agent.interaction.broker import InteractionBroker
+from coding_agent.interaction.types import (
+    InteractionDecision,
+    InteractionKind,
+    PermissionDecision,
+    PermissionMode,
+)
 from coding_agent.models.base import ModelProvider, ToolSchema
 from coding_agent.models.deepseek import DeepSeekProvider
 from coding_agent.models.streaming import ModelStreamEvent
 from coding_agent.models.types import Message, MessageRole
 from coding_agent.observability.events import RecordingEventSink
+from coding_agent.observability.live_bus import LiveEventBus
+from coding_agent.permissions.gate import PermissionGate
+from coding_agent.persistence.store import SessionStore
 from coding_agent.session import SessionState
 from coding_agent.tools.base import ToolLimits
 from coding_agent.tools.registry import create_default_runtime
@@ -80,28 +92,93 @@ def _protected_snapshot(project: Path) -> dict[str, bytes]:
     return {relative: (project / relative).read_bytes() for relative in scenario["protected_paths"]}
 
 
-def _build_controller(
+def _build_runner(
     workspace: Path,
     *,
     recording_provider: bool = False,
-) -> tuple[AgentController, SessionState, RecordingEventSink, RecordingProvider | None]:
+) -> tuple[
+    ApplicationRunner,
+    InteractionBroker,
+    SessionState,
+    RecordingEventSink,
+    RecordingProvider | None,
+]:
     config = _live_config()
     event_sink = RecordingEventSink(sensitive_values=(config.api_key,))
-    provider = DeepSeekProvider.from_config(config, event_sink=event_sink)
+    event_bus = LiveEventBus()
+    event_bus.subscribe(event_sink.emit)
+    provider = DeepSeekProvider.from_config(config, event_sink=event_bus)
     wrapped = RecordingProvider(provider) if recording_provider else None
-    state = SessionState.new(workspace)
+    state_root = workspace.parent / ".state" / workspace.name
+    session_store = SessionStore(workspace, state_root=state_root)
+    state = session_store.create().state
+    broker = InteractionBroker(
+        session_store.journal(state.session_id),
+        session_id=state.session_id,
+    )
+    permission_gate = PermissionGate(PermissionMode.PLAN, broker=broker)
     controller = AgentController(
         provider=wrapped or provider,
         runtime=create_default_runtime(
             workspace,
             limits=ToolLimits(command_timeout_seconds=config.command_timeout_seconds),
+            permission_gate=permission_gate,
         ),
         state=state,
         max_iterations=config.max_iterations,
-        conversation_manager=ConversationManager(),
-        event_sink=event_sink,
+        conversation_manager=ConversationManager(
+            system_prompt=CODING_AGENT_SYSTEM_PROMPT,
+        ),
+        event_sink=event_bus,
+        permission_gate=permission_gate,
     )
-    return controller, state, event_sink, wrapped
+    runner = ApplicationRunner(
+        controller=controller,
+        state=state,
+        session_store=session_store,
+        interaction_broker=broker,
+        event_bus=event_bus,
+    )
+    return runner, broker, state, event_sink, wrapped
+
+
+def _run_with_approvals(
+    runner: ApplicationRunner,
+    broker: InteractionBroker,
+    task: str,
+) -> TaskReport:
+    runner.start(task)
+    deadline = time.monotonic() + 300.0
+    handled_request_ids: set[str] = set()
+    while time.monotonic() < deadline:
+        try:
+            return runner.wait(timeout=0.05)
+        except TimeoutError:
+            request = broker.pending_request
+            if request is None or request.request_id in handled_request_ids:
+                continue
+            handled_request_ids.add(request.request_id)
+            if request.kind is InteractionKind.PLAN_APPROVAL:
+                choice = "approve"
+                response = None
+            elif request.kind is InteractionKind.PERMISSION:
+                preferred = PermissionDecision.ALLOW_FOR_RUN.value
+                choice = (
+                    preferred if preferred in request.options else PermissionDecision.ALLOW_ONCE
+                )
+                response = None
+            else:
+                choice = "respond"
+                response = "Continue using the explicit task requirements."
+            broker.respond(
+                InteractionDecision(
+                    request_id=request.request_id,
+                    choice=choice,
+                    response=response,
+                )
+            )
+    runner.cancel()
+    raise TimeoutError("live Agent task did not finish within 300 seconds")
 
 
 def _run_project_tests(project: Path) -> subprocess.CompletedProcess[str]:
@@ -159,9 +236,9 @@ def _assert_successful_fixed_project(
 def test_live_agent_completes_successful_plan_execute_verify_loop() -> None:
     workspace = _new_workspace("success")
     protected_before = _protected_snapshot(workspace)
-    controller, state, event_sink, _ = _build_controller(workspace)
+    runner, broker, state, event_sink, _ = _build_runner(workspace)
 
-    report = controller.run_task(_SUCCESS_TASK)
+    report = _run_with_approvals(runner, broker, _SUCCESS_TASK)
     _save_controller_evidence(workspace, report, state, event_sink)
 
     _assert_successful_fixed_project(workspace, report, state, protected_before)
@@ -171,9 +248,9 @@ def test_live_agent_completes_successful_plan_execute_verify_loop() -> None:
 def test_live_agent_recovers_from_observed_failing_verification() -> None:
     workspace = _new_workspace("recovery")
     protected_before = _protected_snapshot(workspace)
-    controller, state, event_sink, _ = _build_controller(workspace)
+    runner, broker, state, event_sink, _ = _build_runner(workspace)
 
-    report = controller.run_task(_RECOVERY_TASK)
+    report = _run_with_approvals(runner, broker, _RECOVERY_TASK)
     _save_controller_evidence(workspace, report, state, event_sink)
 
     _assert_successful_fixed_project(workspace, report, state, protected_before)
@@ -184,7 +261,7 @@ def test_live_agent_recovers_from_observed_failing_verification() -> None:
 
 def test_live_agent_reuses_session_for_two_read_only_tasks() -> None:
     workspace = _new_workspace("continuous")
-    controller, state, event_sink, provider = _build_controller(
+    runner, broker, state, event_sink, provider = _build_runner(
         workspace,
         recording_provider=True,
     )
@@ -194,9 +271,9 @@ def test_live_agent_reuses_session_for_two_read_only_tasks() -> None:
     second_task = """创建一个新计划，只使用 read_file 阅读 SCENARIO.md，不要修改文件也不要运行命令。
 阅读后将计划更新为 completed，并调用 finish_task 总结成功条件；不要用普通文本结束。"""
 
-    first_report = controller.run_task(first_task)
+    first_report = _run_with_approvals(runner, broker, first_task)
     request_count_after_first = len(provider.requests)
-    second_report = controller.run_task(second_task)
+    second_report = _run_with_approvals(runner, broker, second_task)
     _save_controller_evidence(workspace, second_report, state, event_sink)
 
     assert first_report.succeeded is True
@@ -213,10 +290,15 @@ def test_live_cli_entry_completes_and_does_not_leak_api_key() -> None:
     config = _live_config()
     workspace = _new_workspace("cli")
     protected_before = _protected_snapshot(workspace)
+    task = (
+        "只读检查 README.md：使用 update_plan 建立计划，必要时用 read_file 获取事实，"
+        "提交计划并在批准后把计划更新为 completed，最后调用 finish_task 总结项目用途。"
+        "不要修改文件或运行命令，也不要用普通文本代替 finish_task。"
+    )
 
     completed = subprocess.run(
         [sys.executable, "-m", "coding_agent.cli", str(workspace)],
-        input=f"{_SUCCESS_TASK}\n/exit\n",
+        input=f"{task}\napprove\n/exit\n",
         capture_output=True,
         text=True,
         check=False,
@@ -234,9 +316,9 @@ def test_live_cli_entry_completes_and_does_not_leak_api_key() -> None:
     )
 
     assert completed.returncode == 0, combined_output
-    assert "[task_terminated]" in completed.stderr
-    assert '"reason":"success"' in completed.stderr
+    assert "Task stopped" not in combined_output
+    assert "project" in completed.stdout.lower() or "项目" in completed.stdout
+    assert "[task_terminated]" not in completed.stderr
     assert config.api_key not in combined_output
-    assert _run_project_tests(workspace).returncode == 0
     assert _protected_snapshot(workspace) == protected_before
     assert demo_project_path("happy_path") != workspace

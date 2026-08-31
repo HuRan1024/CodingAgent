@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from coding_agent.context.manager import ConversationManager
+from coding_agent.context.manager import CODING_AGENT_SYSTEM_PROMPT, ConversationManager
 from coding_agent.models.types import Message, MessageRole, PlanItem, PlanStatus, ToolCall
 from coding_agent.session import SessionState, TaskSummary
 
@@ -169,6 +169,23 @@ def test_context_build_is_deterministic() -> None:
     second = [message.to_dict() for message in manager.build_context(state)]
 
     assert second == first
+
+
+def test_configured_system_prompt_precedes_task_without_mutating_session() -> None:
+    state = SessionState.new("/tmp/project")
+    state.messages.append(Message(role=MessageRole.USER, content="repair the project"))
+    state.active_task_start_index = 0
+    original_messages = [message.to_dict() for message in state.messages]
+
+    context = ConversationManager(system_prompt=CODING_AGENT_SYSTEM_PROMPT).build_context(state)
+
+    assert context[0] == Message(
+        role=MessageRole.SYSTEM,
+        content=CODING_AGENT_SYSTEM_PROMPT,
+    )
+    assert "submit_plan" in (context[0].content or "")
+    assert "finish_task" in (context[0].content or "")
+    assert [message.to_dict() for message in state.messages] == original_messages
 
 
 @pytest.mark.parametrize(

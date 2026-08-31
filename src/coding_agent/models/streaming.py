@@ -178,7 +178,7 @@ class ModelStreamAssembler:
         if self._cancelled:
             self._cancelled_error()
         if self._finish_reason is None:
-            self._invalid()
+            raise ModelProviderError("incomplete_stream", retryable=True)
         try:
             tool_calls = self._finish_tool_calls()
             content = "".join(self._text_parts) or None

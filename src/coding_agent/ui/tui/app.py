@@ -16,6 +16,7 @@ from coding_agent.interaction.types import InteractionDecision, PermissionMode
 from coding_agent.observability.events import AgentEvent
 from coding_agent.persistence.journal import PersistenceError
 from coding_agent.persistence.store import SessionStore, SnapshotWriteError
+from coding_agent.presentation import format_context, format_plan
 from coding_agent.session import SessionState
 from coding_agent.ui.tui.screens import (
     InteractionScreen,
@@ -441,12 +442,19 @@ class CodingAgentTui(App[int]):
             elif name == "/clear" and self.runner is not None:
                 self.session_store.clear_context(self.runner.state)
                 self.notify("Session context cleared.")
+            elif name == "/plan":
+                self.notify(self._plan_text())
+            elif name == "/context":
+                self.notify(self._context_text())
             elif name == "/status":
                 self.notify(f"Session {self.current_session_id or 'not selected'}")
             elif name == "/exit":
                 self.exit(0)
             elif name == "/help":
-                self.notify("/new /sessions /resume ID /rename TITLE /archive /clear /status /exit")
+                self.notify(
+                    "/new /sessions /resume ID /rename TITLE /archive /clear "
+                    "/plan /context /status /exit"
+                )
             else:
                 self.notify("Unknown or incomplete command.", severity="warning")
         except (PersistenceError, SnapshotWriteError, TypeError, ValueError) as exc:
@@ -472,21 +480,10 @@ class CodingAgentTui(App[int]):
         self.query_one("#session-panel", Static).update(self._session_text())
 
     def _plan_text(self) -> str:
-        return (
-            "\n\n".join(
-                f"[{item.status}] {item.description}\nVerify: {item.verification}"
-                for item in self.workbench_state.plan
-            )
-            or "No plan yet."
-        )
+        return format_plan(self.workbench_state.plan)
 
     def _context_text(self) -> str:
-        return (
-            "\n".join(
-                f"{key}: {value}" for key, value in sorted(self.workbench_state.context.items())
-            )
-            or "No context statistics yet."
-        )
+        return format_context(self.workbench_state.context)
 
     def _session_text(self) -> str:
         lines = []

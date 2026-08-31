@@ -10,7 +10,7 @@
 
 **Spec:** `docs/ARCHITECTURE.md`、`docs/ITERATION_2.md`
 
-**执行状态（2026-08-29）：** 迭代一结束：Task 1 至 Task 7 已完成实现与对应验证，Task 8 的离线质量门禁已通过。迭代二 Task 9 至 Task 15 的需求、架构和实施顺序已确认但尚未编写业务代码；干净环境安装复核、最终 `README.txt`、演示视频、最终提交推送和 ZIP 检查延后到迭代二之后。实际验证结果、工作区状态与下一步仍以 `docs/PROJECT_STATE.md` 为准。
+**执行状态（2026-08-30）：** 迭代一 Task 1 至 Task 8 的实现与离线质量基线已完成；迭代二 Task 9 至 Task 15 已按依赖顺序实现，离线成功/中断/持久化歧义/多会话闭环与 REQ-001 至 REQ-030 自动追踪已经建立。全面离线、真实 DeepSeek、人工终端和最终交付的实际结果仍以 `docs/PROJECT_STATE.md` 为准；干净环境安装复核、最终 `README.txt`、演示视频、最终提交推送和 ZIP 检查属于下一阶段。
 
 ## Global Constraints
 
@@ -677,7 +677,7 @@ pytest tests/integration -q
 - Consumes: 经过验证的 CLI、演示项目、需求证据和公开仓库地址。
 - Produces: 可复现 README、两分钟视频、1000 汉字以内说明和符合题目格式的 ZIP。
 
-Task 8 的离线质量门禁已经完成。下列尚未勾选的安装、冻结、README.txt、视频、最终提交和 ZIP 步骤按用户最新决定延后到迭代二之后；它们保留在此作为原始交付约束，当前下一项任务是 Task 9。
+Task 8 的迭代一离线质量门禁已经完成。下列尚未勾选的安装、冻结、README.txt、视频、最终提交和 ZIP 步骤按用户决定延后到迭代二之后；Task 15 完成后进入这些最终交付准备工作。
 
 - [ ] **Step 1: 在干净环境验证 README 安装路径**
 
@@ -734,13 +734,13 @@ ZIP 只能包含 `README.txt` 和 MP4，并以本人姓名命名。检查文件�
 
 | 顺序 | 任务 | 独立交付结果 | 状态 |
 |---|---|---|---|
-| 1 | Task 9：迭代二领域契约 | reasoning Message、流式/会话/交互类型和 CancellationToken 严格往返 | 计划中 |
-| 2 | Task 10：完整流式 Provider | DeepSeek/Fake stream、严格 assembler、Controller 增量事件与取消 | 计划中 |
-| 3 | Task 11：多会话持久化 | 用户状态目录、项目/会话隔离、journal、快照和恢复命令 | 计划中 |
-| 4 | Task 12：权限与等待式交互 | 三种权限模式、简洁审批、Plan 版本批准和 ask_user | 计划中 |
-| 5 | Task 13：应用运行器 | 单 Agent worker、LiveEventBus、InteractionBroker 和 Shell 主动取消 | 计划中 |
-| 6 | Task 14：Textual TUI | 会话选择、时间线、侧栏、审批弹层、响应式布局和 plain 后备 | 计划中 |
-| 7 | Task 15：离线集成收口 | 成功/中断/持久化歧义/多会话场景、追踪矩阵和文档事实同步 | 计划中 |
+| 1 | Task 9：迭代二领域契约 | reasoning Message、流式/会话/交互类型和 CancellationToken 严格往返 | 已完成 |
+| 2 | Task 10：完整流式 Provider | DeepSeek/Fake stream、严格 assembler、Controller 增量事件与取消 | 已完成 |
+| 3 | Task 11：多会话持久化 | 用户状态目录、项目/会话隔离、journal、快照和恢复命令 | 已完成 |
+| 4 | Task 12：权限与等待式交互 | 三种权限模式、简洁审批、Plan 版本批准和 ask_user | 已完成 |
+| 5 | Task 13：应用运行器 | 单 Agent worker、LiveEventBus、InteractionBroker 和 Shell 主动取消 | 已完成 |
+| 6 | Task 14：Textual TUI | 会话选择、时间线、侧栏、审批弹层、响应式布局和 plain 后备 | 已完成 |
+| 7 | Task 15：离线集成收口 | 成功/中断/持久化歧义/多会话场景、追踪矩阵和文档事实同步 | 已完成；离线门禁通过，真实 E2E 保留远端不完整流限制 |
 
 每个 Task 都必须形成可独立审查的测试循环，并在 commit 前停下提交完整中文提交信息供用户检查。任务中的针对性离线检查可以按规则执行；依赖安装、完整集成、全量 pytest、覆盖率、真实 DeepSeek 和人工 TUI 验证均需另行授权。
 

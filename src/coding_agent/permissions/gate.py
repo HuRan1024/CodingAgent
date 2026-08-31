@@ -239,7 +239,8 @@ class PermissionGate:
         except PersistenceError as exc:
             raise ToolExecutionError(
                 "persistence_ambiguous",
-                "tool finished but its result could not be persisted",
+                "The tool finished and may have changed the workspace, but its result could "
+                "not be saved. It will not be retried automatically.",
             ) from exc
 
     def _request_approval(

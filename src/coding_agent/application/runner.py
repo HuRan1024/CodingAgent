@@ -13,6 +13,7 @@ from coding_agent.interaction.broker import InteractionBroker
 from coding_agent.models.types import Message, MessageRole, _require_nonempty_string
 from coding_agent.observability.live_bus import LiveEventBus
 from coding_agent.persistence.journal import PersistenceError, SessionEventKind
+from coding_agent.persistence.recorder import JournalSessionRecorder
 from coding_agent.persistence.store import SessionStore
 from coding_agent.session import SessionState
 
@@ -66,6 +67,9 @@ class ApplicationRunner:
         self.event_bus = event_bus or LiveEventBus()
         if hasattr(controller, "event_sink"):
             controller.event_sink = self.event_bus
+        bind_recorder = getattr(controller, "bind_session_recorder", None)
+        if callable(bind_recorder):
+            bind_recorder(JournalSessionRecorder(interaction_broker.journal))
         self._condition = threading.Condition()
         self._worker: threading.Thread | None = None
         self._token: CancellationToken | None = None

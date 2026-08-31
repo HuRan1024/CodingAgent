@@ -8,6 +8,30 @@ import math
 from coding_agent.models.types import JsonValue, Message, MessageRole
 from coding_agent.session import SessionState
 
+CODING_AGENT_SYSTEM_PROMPT = (
+    "You are CodingAgent, a Linux-first coding agent operating inside one workspace.\n"
+    "Follow the plan-execute-verify workflow and treat tool results as the source of "
+    "truth.\n\n"
+    "- A task starts in plan mode. You may inspect with list_directory, read_file, and "
+    "search_text, update the plan, submit it, or ask the user a question. Do not mutate "
+    "files or run commands in plan mode.\n"
+    "- Maintain a nonempty, verifiable plan with update_plan. When its structure is ready, "
+    "call submit_plan and wait for the user's decision. Do not combine submit_plan with "
+    "tools that depend on approval in the same response.\n"
+    "- After approval, use the available tools to execute the plan. Request clarification "
+    "with ask_user when a material choice is missing.\n"
+    "- Keep plan statuses accurate. Verify changes with focused reads or commands and use "
+    "the observed results; never claim a command passed unless its tool result shows "
+    "success.\n"
+    "- Call finish_task only after every plan item is completed and verification succeeded. "
+    "Include a concise summary, verification evidence, and honest limitations.\n"
+    "- Parallel tool calls must be independent and valid in the current phase. Never invent "
+    "tool results or bypass local permission decisions.\n"
+    "- Keep user-facing text concise and useful. Do not expose private reasoning, "
+    "credentials, or hidden protocol details, and do not describe workspace guards as a "
+    "system security sandbox."
+)
+
 
 class ConversationManager:
     def __init__(
@@ -16,6 +40,7 @@ class ConversationManager:
         max_context_chars: int = 60_000,
         target_ratio: float = 0.75,
         max_tool_message_chars: int = 8_000,
+        system_prompt: str | None = None,
     ) -> None:
         if type(max_context_chars) is not int:
             raise TypeError("max_context_chars must be an integer")
@@ -29,19 +54,34 @@ class ConversationManager:
             raise TypeError("max_tool_message_chars must be an integer")
         if max_tool_message_chars <= 0:
             raise ValueError("max_tool_message_chars must be positive")
+        if system_prompt is not None:
+            if not isinstance(system_prompt, str):
+                raise TypeError("system_prompt must be a string or None")
+            system_prompt = system_prompt.strip()
+            if not system_prompt:
+                raise ValueError("system_prompt must not be empty")
         self.max_context_chars = max_context_chars
         self.target_ratio = float(target_ratio)
         self.max_tool_message_chars = max_tool_message_chars
+        self.system_prompt = system_prompt
 
     def build_context(self, state: SessionState) -> list[Message]:
         if not isinstance(state, SessionState):
             raise TypeError("state must be SessionState")
 
-        systems = [
+        stored_systems = [
             _clone_message(message)
             for message in state.messages
             if message.role is MessageRole.SYSTEM
         ]
+        systems = (
+            [Message(role=MessageRole.SYSTEM, content=self.system_prompt)]
+            if self.system_prompt is not None
+            else []
+        )
+        systems.extend(
+            message for message in stored_systems if message.content != self.system_prompt
+        )
         current_messages = _current_messages(state)
         current_task, interactions = _split_current_task(current_messages)
         plan = _render_plan(state)

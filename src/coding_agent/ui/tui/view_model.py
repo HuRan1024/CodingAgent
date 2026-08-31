@@ -12,6 +12,7 @@ from coding_agent.interaction.types import InteractionRequest
 from coding_agent.models.streaming import ModelStreamEventKind
 from coding_agent.models.types import JsonValue
 from coding_agent.observability.events import AgentEvent, EventKind
+from coding_agent.presentation import format_model_retry
 
 
 class TimelineKind(StrEnum):
@@ -85,9 +86,11 @@ def reduce_event(state: WorkbenchState, event: AgentEvent) -> WorkbenchState:
     if event.kind is EventKind.MODEL_STREAM_EVENT:
         return _reduce_stream_event(state, event)
     if event.kind is EventKind.MODEL_CALL_COMPLETED:
-        return _finalize_draft(state)
+        return _model_completed(state, event)
     if event.kind is EventKind.MODEL_CALL_FAILED:
         return _model_failure(state, event)
+    if event.kind is EventKind.MODEL_RETRY:
+        return _model_retry(state, event)
     if event.kind is EventKind.TOOL_CALL_STARTED:
         return _tool_started(state, event)
     if event.kind is EventKind.TOOL_CALL_COMPLETED:
@@ -168,6 +171,28 @@ def _finalize_draft(state: WorkbenchState) -> WorkbenchState:
     )
 
 
+def _model_completed(state: WorkbenchState, event: AgentEvent) -> WorkbenchState:
+    finalized = _finalize_draft(state)
+    usage = event.data.get("usage")
+    if not isinstance(usage, dict):
+        return finalized
+    prompt_tokens = usage.get("prompt_tokens")
+    completion_tokens = usage.get("completion_tokens")
+    total_tokens = usage.get("total_tokens")
+    if not all(
+        type(value) is int and value >= 0
+        for value in (prompt_tokens, completion_tokens, total_tokens)
+    ):
+        return finalized
+    context = dict(finalized.context)
+    context["api_usage"] = {
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": total_tokens,
+    }
+    return replace(finalized, context=MappingProxyType(context))
+
+
 def _model_failure(state: WorkbenchState, event: AgentEvent) -> WorkbenchState:
     error_type = event.data.get("error_type")
     safe_type = error_type if isinstance(error_type, str) else "unknown"
@@ -177,6 +202,23 @@ def _model_failure(state: WorkbenchState, event: AgentEvent) -> WorkbenchState:
         title="Model error",
         body=f"Model request failed ({safe_type}).",
         status="failed",
+    )
+    return replace(
+        state,
+        timeline=(*state.timeline, item),
+        draft_text="",
+        draft_reasoning="",
+        next_timeline_id=state.next_timeline_id + 1,
+    )
+
+
+def _model_retry(state: WorkbenchState, event: AgentEvent) -> WorkbenchState:
+    item = TimelineItem(
+        key=f"status-{state.next_timeline_id}",
+        kind=TimelineKind.STATUS,
+        title="Retrying model request",
+        body=format_model_retry(event.data),
+        status="running",
     )
     return replace(
         state,
@@ -207,8 +249,16 @@ def _tool_completed(state: WorkbenchState, event: AgentEvent) -> WorkbenchState:
     if not isinstance(call_id, str) or not isinstance(tool_name, str):
         return state
     success = event.data.get("success") is True
+    result = event.data.get("result")
+    exit_code = None
+    if tool_name == "run_command" and isinstance(result, dict):
+        data = result.get("data")
+        if isinstance(data, dict) and type(data.get("exit_code")) is int:
+            exit_code = data["exit_code"]
+            success = success and exit_code == 0
     details = json.dumps(
         {
+            "exit_code": exit_code,
             "error": event.data.get("error"),
             "metadata": event.data.get("metadata", {}),
         },

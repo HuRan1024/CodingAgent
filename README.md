@@ -4,39 +4,45 @@ CodingAgent 是一个面向软件工程推免考核项目的 Linux-first Python 
 
 ## 当前状态
 
-项目已完成工程骨架、内部类型、确定性 FakeModel、统一工具运行时、文件与 Bash 工具、工作区级安全护栏、DeepSeekProvider、规划执行验证状态机、受限活动上下文、结构化事件和持续交互 CLI。Provider 已能在非思考模式下转换内部消息与工具 Schema，解析普通文本、多个工具调用、finish reason 和 usage，并对网络、限流及服务端错误实施最多三次调用的有限重试；相关本地测试已在 Python 3.11 中通过。
+项目已完成迭代二可靠交互工作台：DeepSeek/Fake Provider 使用同一完整流式协议，严格聚合文本、reasoning、多个工具调用、finish 和 usage；流正常结束却缺少 finish 时只丢弃当前草稿并重试该模型轮次一次，任何不完整工具参数都不会执行；一个项目可保存多个隔离会话，并通过连续 JSONL journal 和原子 snapshot 恢复；`plan`、`ask`、`accept_edits` 三种本地权限模式、版本化 Plan 审批、`ask_user`、协作式取消、plain CLI 和 Textual TUI 共用同一 Agent 核心。
 
-当前 CLI 可在同一进程内连续处理多个任务，并支持 `/help`、`/clear` 和 `/exit`。每个任务保留完整进程内消息，同时生成类型化摘要；后续模型请求只携带历史摘要和当前任务的受限上下文，不重复发送此前任务的全部原始工具输出。DeepSeek 普通文本、工具调用、工具结果回传和控制工具 Schema 已通过真实 API 契约测试；每个任务必须先建立有效计划，只有 `finish_task` 同时满足计划全部完成和 Controller 实际观察到的成功验证证据时，才能正式成功。普通 assistant 文本仍只会以非成功的 `assistant_response` 停止循环。
+每个任务必须先建立有效计划并由用户批准当前结构版本；生产 CLI/TUI 会向模型提供固定系统工作流约束，明确 Plan 只读探索、`update_plan`、`submit_plan`、审批后执行、验证和 `finish_task` 的顺序。只有 `finish_task` 同时满足计划全部完成和 Controller 实际观察到的成功验证证据时，才能正式成功。普通 assistant 文本仍只会以非成功的 `assistant_response` 停止循环。上下文保留历史摘要和当前任务的受限消息组，不重复发送此前任务的全部原始工具输出；`/context` 分开显示字符估算与最近 API 实际 usage。
 
-Controller 向模型提供八个工具：`list_directory`、`read_file`、`search_text`、`write_file`、`replace_text`、`run_command`、`update_plan` 和 `finish_task`。文件工具只接受工作区内的 POSIX 相对路径；危险命令因尚无审批界面会返回 `approval_required`，不会启动子进程。`finish_task` 只是完成请求，最终结果由 TerminationPolicy 裁决。
+Controller 向模型提供十个工具：`list_directory`、`read_file`、`search_text`、`write_file`、`replace_text`、`run_command`、`update_plan`、`submit_plan`、`ask_user` 和 `finish_task`。文件工具只接受工作区内的 POSIX 相对路径；修改和 Shell 先经过本地 PermissionGate，工作区越界、提权/系统/设备命令及删除工作区根目录属于不可审批硬拒绝。`finish_task` 只是完成请求，最终结果由 TerminationPolicy 裁决。
+
+关键用户、assistant、计划、交互、权限和工具事实按会话写入用户状态目录；工具已经产生副作用但结果无法写入时，任务立即以 `persistence_ambiguous` 停止，明确提示工作区可能已改变，恢复后不会自动重跑该工具。实时界面事件与可靠 journal 是两条不同通道。
 
 `run_command` 在登录环境内使用启用了 `errexit` 和 `pipefail` 的严格 Bash 执行任务命令：未被 `if`、`&&` 或 `||` 等条件结构显式处理的顺序命令或管道失败会保留非零退出码并停止后续命令，避免尾部成功命令掩盖验证失败。
 
-## 目标能力
+## 核心能力
 
 - 通过 DeepSeek API 调用支持 tool calling 的模型；
-- 在一个 CLI 进程中持续接收用户任务；
+- 在 plain CLI 或 Textual TUI 中持续接收用户任务；
 - 先生成结构化计划，再执行文件和 Bash 工具；
 - 根据工具结果、测试失败和错误信息继续调整；
 - 管理活动上下文，限制过长工具输出；
 - 使用明确的成功、失败、超时和循环终止条件；
 - 在宣布完成前检查计划状态和验证证据；
-- 将所有文件操作限制在指定工作区内。
+- 将所有文件操作限制在指定工作区内；
+- 保存、列出、重命名、归档和恢复同项目的多个会话；
+- 在副作用前进行可持久化审批，并支持取消模型流与 Shell 进程组。
 
 ## 设计原则
 
-用户可见的主线是“规划、执行、验证”，底层核心是工程可靠性。系统采用分层单 Agent 状态机，不开发多 Agent、GUI、向量数据库或插件市场。第一版主要适配 WSL2/Ubuntu 和原生 Linux。
+用户可见的主线是“规划、执行、验证”，底层核心是工程可靠性。系统采用分层单 Agent 状态机，不开发多 Agent、向量数据库或插件市场。Textual 只是可选交互前端，不进入 Controller、Provider、工具或持久化领域类型。当前主要适配 WSL2/Ubuntu 和原生 Linux。
 
 本项目的路径限制、危险命令识别、超时和审批机制属于工作区级安全护栏，不是完整的系统级安全沙箱。
 
 ## 配置与运行方式
 
-运行依赖为 OpenAI Python 客户端，开发依赖为 pytest、pytest-cov 和 Ruff。当前在 WSL/Python 3.11 中验证过的 uv 环境与可编辑安装命令为：
+核心运行依赖为 OpenAI Python 客户端；Textual 是可选 `tui` extra；开发依赖为 pytest、pytest-cov 和 Ruff。当前在 WSL/Python 3.11 中使用的 uv 环境与可编辑安装命令为：
 
 ```bash
 uv venv --python 3.11 .venv
-uv pip install --python .venv/bin/python --editable=.[dev]
+uv pip install --python .venv/bin/python --editable=.[dev,tui]
 ```
+
+不需要 TUI 时可安装 `--editable=.[dev]`；未安装 Textual 或在非 TTY 中运行会自动使用 plain CLI。
 
 当前配置由 `AgentConfig.from_env()` 读取：
 
@@ -64,11 +70,13 @@ coding-agent /path/to/project
 
 `.env` 支持空行、整行注释、普通 `KEY=VALUE` 以及成对单引号或双引号；不执行变量插值或 Shell 语法。若项目根目录没有 `.env`，CLI 仍可使用已经导出的环境变量。真实 `.env` 必须保持未入库。
 
-交互命令：`/help` 显示帮助，`/clear` 清空进程内消息、摘要、计划和计数但不回滚工作区文件，`/exit` 或 EOF 正常退出。输入阶段 Ctrl+C 取消本次输入并继续；同步模型调用期间能否立即中断仍取决于 Python 和底层 SDK。
+交互 TTY 且已安装 `tui` extra 时默认启动 Textual；`--plain` 强制行式界面，`--tui` 强制 TUI，条件不满足会明确失败。plain CLI 会连续呈现同一响应的文本增量，不按 token 逐行刷屏。`--new` 新建会话，`--resume ID` 恢复指定会话，`--continue` 恢复最近活动会话。
 
-活动上下文默认以 60,000 字符预算和 75% 目标占用构造，单个 tool 消息在上下文副本中最多保留 8,000 字符并带头尾截断元数据。字符数是确定性近似，不是厂商精确 token 计算。完整历史、摘要和事件仅在当前进程内保存；当前没有持久日志或退出后会话恢复。
+交互命令包括 `/help`、`/plan`、`/context`、`/status`、`/new`、`/sessions`、`/resume ID`、`/rename TITLE`、`/archive`、`/clear` 和 `/exit`。`/clear` 写入历史边界并清空活动上下文，但不删除 journal 或回滚工作区。任务期间 Ctrl+C 设置取消令牌；Provider 在 chunk 边界关闭流，Shell 终止进程组，但底层网络迭代器若阻塞仍取决于 SDK 返回控制。
 
-真实 API Key 不得写入仓库、日志、README 或演示视频。DeepSeekProvider 当前显式关闭思考模式，因为思考模式的工具调用还要求保存并逐轮回传 `reasoning_content`，而第一版内部 `Message` 尚未包含该字段。
+活动上下文默认以 60,000 字符预算和 75% 目标占用构造，单个 tool 消息在上下文副本中最多保留 8,000 字符并带头尾截断元数据。字符数是确定性近似，不是厂商精确 token 计算。会话默认保存在 `${XDG_STATE_HOME:-~/.local/state}/coding-agent`，按规范工作区摘要和 session UUID 隔离；当前 `WorkspaceBinding` 只实现共享工作区，不自动创建 Git worktree。
+
+真实 API Key 不得写入仓库、journal、README 或演示视频。DeepSeekProvider 的 thinking 默认关闭，但内部 assistant `reasoning_content` 已可严格序列化、恢复、裁剪并在工具调用历史中回传；显式开启仍应先运行真实模型契约测试确认当前远端协议。
 
 ## 隔离演示项目
 

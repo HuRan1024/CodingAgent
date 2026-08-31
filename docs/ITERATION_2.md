@@ -5,8 +5,8 @@
 - 项目：CodingAgent
 - 用途：定义迭代二“可靠交互工作台”的需求边界、技术方案、验收标准和后续扩展方向
 - 适用范围：迭代二的流式模型、多会话持久化、权限审批、Plan 模式、Textual TUI 与离线验证
-- 当前状态：方案已确认，尚未实施
-- 最后核对日期：2026-08-29
+- 当前状态：Task 9 至 Task 15 已实现；离线闭环已通过，外部验证结果以 `docs/PROJECT_STATE.md` 为准
+- 最后核对日期：2026-08-30
 - 权威内容：迭代二范围与设计；实施顺序以 `docs/superpowers/plans/2026-08-29-iteration-2-reliable-workbench.md` 为准；实际进度以 `docs/PROJECT_STATE.md` 为准
 
 ## 1. 目标与边界
@@ -68,7 +68,7 @@ Textual TUI┘         │                  │                    │
 
 `Message` 增加可选 `reasoning_content`，并参与严格序列化、会话恢复和上下文裁剪。DeepSeek thinking 默认关闭，但配置可启用；一旦 thinking 与工具调用同时使用，assistant 的 `reasoning_content` 必须随相应工具调用历史回传。TUI 可折叠显示 reasoning，不要求默认展开。
 
-重试规则：尚未收到有效文本、reasoning 或工具参数前可以执行既有有限重试；产生有效增量后发生网络错误时不得静默重试。本次草稿标为失败，不写入模型历史，由用户明确重试。
+重试规则：尚未收到有效文本、reasoning 或工具参数前可以执行既有有限重试；产生有效增量后发生网络错误时不得静默重试。若 SDK 迭代正常结束但缺少协议要求的 finish，当前草稿和工具参数均未提交或执行，Controller 可以清除实时草稿并只重试同一模型轮次一次；第二次仍不完整则停止并提示用户。其他中断草稿标为失败，不写入模型历史，由用户明确重试。
 
 ## 4. 项目与会话模型
 
@@ -188,4 +188,4 @@ TUI 采用主时间线、可切换侧栏、底部输入和模态交互：
 
 ## 12. 验证与维护
 
-验证本文时，应逐项核对 `docs/REQUIREMENTS.md` 的迭代二需求、`docs/ARCHITECTURE.md` 的组件边界、实施计划任务和 `docs/TESTING.md` 的场景。范围、接口、存储格式、权限模式或验收标准发生变化时必须同步更新本文；不得把计划中功能写成已实现，实际状态只以 `docs/PROJECT_STATE.md` 为准。
+验证本文时，应逐项核对 `docs/REQUIREMENTS.md` 的迭代二需求、`docs/ARCHITECTURE.md` 的组件边界、实施计划任务和 `docs/TESTING.md` 的场景。范围、接口、存储格式、权限模式或验收标准发生变化时必须同步更新本文；不得把未验证能力写成已通过，实际命令、外部验证和已知限制只以 `docs/PROJECT_STATE.md` 为准。

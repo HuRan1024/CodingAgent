@@ -2,7 +2,7 @@
 
 ## 文档上下文
 
-- 状态：已接受，尚未实施
+- 状态：已接受并由 Task 9 至 Task 15 实施
 - 日期：2026-08-29
 - 决策范围：迭代二的产品目标、流式协议、持久化、权限、Plan 模式与 TUI 技术路线
 - 关联设计：`docs/ITERATION_2.md`
@@ -60,8 +60,8 @@ thinking、自动压缩和 Provider fallback 有价值，但不能先解决退�
 ## 后续影响
 
 - 迭代二必须先稳定领域契约和流式 Provider，再实现持久会话、权限、运行器和 TUI。
-- `docs/REQUIREMENTS.md` 增加迭代二需求；它们在实现和测试前保持“计划中”。
-- `docs/PROJECT_STATE.md` 将迭代一标为结束，并把 Task 9 设为下一项具体任务。
+- `docs/REQUIREMENTS.md` 增加的迭代二需求已在 Task 15 建立正常与失败路径自动追踪。
+- `docs/PROJECT_STATE.md` 记录实际实现、验证结果与最终交付阶段的下一项工作。
 - 实现过程中每个任务继续遵循测试先行、轻重测试审批以及 commit/push 分别确认的规则。
 
 ## 验证与维护

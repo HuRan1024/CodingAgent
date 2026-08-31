@@ -11,7 +11,7 @@
 
 ## 当前里程碑
 
-迭代一已经结束：Task 1 至 Task 7 的可靠 Agent 闭环、需求追踪和演示场景已完成代码与对应验证，Task 8 的全仓格式、Ruff、默认离线 pytest、覆盖率、compileall、差异和凭据/产物门禁已通过。迭代二“可靠交互工作台”的需求、架构决策和 Task 9 至 Task 15 实施顺序已于 2026 年 8 月 29 日确认并写入文档；Task 9 至 Task 13 已纳入本地提交，Task 14 的 Textual TUI 垂直切片、多会话界面、交互弹层、取消与 plain 后备选择已实现并完成针对性验证但尚未提交。Task 15 尚未实施。干净环境安装路径、视频与最终 `README.txt` 按用户决定留到迭代二之后的最终交付阶段。
+迭代一 Task 1 至 Task 8 已结束。迭代二 Task 9 至 Task 14 已纳入本地提交；Task 15 已完成成功闭环、流中断、持久化歧义、多会话隔离、REQ-001 至 REQ-030 自动追踪、系统工作流约束和文档收口实现，全面离线门禁已通过，当前工作区尚未提交。真实 DeepSeek 的 8 个协议节点通过；联合运行中的 4 个旧 E2E 当时仍使用 legacy Controller，迁移后重新运行的成功闭环与 plain CLI 代表场景复现了无 finish 的不完整工具参数流，其余迁移后节点尚未全部复跑，因此当前 4 个 Agent/CLI E2E 只能标记为“尚无全绿证据”，不能归为同一个已证明的远端原因。核心拒绝保存或执行半成品，并已增加当前模型轮次最多一次的安全重试。干净环境安装复核、视频、最终 `README.txt` 和 ZIP 仍属于后续最终交付阶段。
 
 ## 当前仓库状态
 
@@ -111,13 +111,39 @@
 - Task 14 已实现单 worker Textual 工作台：统一深色中性背景、青蓝主色、绿色成功、琥珀等待和红色失败，顶部状态栏、主时间线、Plan/Context/Session 侧栏、底部多行输入和一致快捷键说明共用同一边框、间距和标题层级。工具详情与 reasoning 默认折叠，窄布局隐藏侧栏并通过 F2 构造摘要弹层。
 - Task 14 已实现 SessionPicker、权限审批、Plan 审批和 `ask_user` 模态交互；默认仅显示决策摘要与安全选项，Escape 产生 cancel，权限弹层不访问不存在的响应控件。运行期禁用普通输入但保持查看能力，Ctrl+C 只取消当前 worker；退出 TUI 会非阻塞取消活动 worker 并退订实时事件。
 - Task 14 已让 TUI 与 plain CLI 共用 `SessionStore`、`ApplicationRunner`、`LiveEventBus` 和 `InteractionBroker`，没有把 Textual 控件写入 Controller、Provider、工具、持久化事件或领域状态，也没有实现多会话并发运行、主题编辑器或 Task 15 能力。
+- Task 15 已新增五个确定性离线集成场景：完整 Plan 批准—修改—失败验证—修复—成功验证—完成—恢复闭环、流中断恢复、工具结果持久化歧义、同项目多会话/临时权限隔离，以及简洁 `/plan`、`/context` 输出。
+- Task 15 已增加 `JournalSessionRecorder` 持久化端口，使完整 assistant、plan 和所有 tool result 与用户、交互、权限、工具意图及终止边界一起按连续序号写 journal；实时 LiveEventBus 仍是可容错界面通道，不承担可靠事实。
+- Task 15 已把 `persistence_error` 与 `persistence_ambiguous` 提升为独立终止原因；后者在副作用完成但结果落盘失败时立即停止、明确提示可能改变工作区且不会自动重试，恢复后不消费下一次模型响应。
+- Task 15 已让工具完成事件携带严格 ToolResult；TUI 对 `run_command` 非零退出显示失败而非误报成功，并在 context 视图区分字符估算与最近 API usage。plain CLI 和 TUI 均提供 `/plan`、`/context`。
+- Task 15 已把 REQ-020 至 REQ-030 提升为当前必须需求，并扩展自动矩阵至 REQ-001 至 REQ-030；每项均引用现存组件、正常路径和失败或边界测试。
+- Task 15 真实协议复核发现 DeepSeek SDK 的工具参数续块会保留 `index`，但把已在首块给出的 `id`、`name` 和 `type` 置为 `None`；Provider 现只对已开始的同一调用接受该合法续块，首块和其他工具类型仍严格拒绝。
+- Task 15 为生产 CLI/TUI 的 `ConversationManager` 注入固定、非持久化的系统工作流约束，明确 Plan 只读探索、`update_plan`、`submit_plan`、审批、执行、验证和 `finish_task` 顺序；系统约束计入上下文预算但不污染 `SessionState`。plain CLI 默认终端把同一响应的文本 delta 连续写在一行，避免逐 token 换行；注入式测试输出保持原接口。
 
 ## 尚未完成
 
-- Task 15：离线集成、持久化故障、需求追踪和文档收口；
-- 最终阶段的干净环境 README 安装路径复核、真实流式契约检查、演示视频和最终 `README.txt`。
+- 最终阶段的干净环境 README 安装路径复核、人工 Linux 终端/TUI 检查、演示视频、1000 汉字以内 `README.txt`、公开仓库检查和 ZIP；
+- 当前真实 DeepSeek stream-first Agent/CLI E2E 没有全绿证据：迁移后复跑的成功闭环和 plain CLI 代表场景中，SDK 迭代多次在 `update_plan` 参数 JSON 中途结束且未给出 finish/usage；持久证据没有保留原始 SSE，故尚不能断言一定由服务端发送 `[DONE]`，也不能排除 SDK 边界问题。必须保留失败现场，不得把历史迭代一通过记录冒充本轮通过。
 
 ## 最近验证
+
+- Task 15 成功闭环 RED：单节点真实执行完成 Agent 修复，但因 TUI reducer 未保存 API usage 得到 `1 failed`；最小修复后同一节点为 `1 passed in 1.58s`。该场景同时发现非零 `run_command` 被界面误标成功，ToolResult 进入事件后可按退出码准确显示。
+- Task 15 持久化歧义 RED：单节点因 `TerminationReason.PERSISTENCE_AMBIGUOUS` 不存在得到 `1 failed`；增加独立终止和立即停止后为 `1 passed in 1.42s`。引入全事实 recorder 后，故障注入一度提前命中 `submit_plan` 的普通结果并正确报告 `persistence_error`；将注入收窄到 `write-1` 后再次通过。
+- Task 15 状态命令 RED：`/plan` 与 `/context` 均被识别为未知命令并得到 `1 failed`；增加共享、无控件依赖的展示函数后为 `1 passed in 1.27s`。
+- Task 15 流中断恢复与多会话隔离首次运行即为 `2 passed in 1.33s`；新增测试文件当前联合结果为 `5 passed in 2.38s`，后续增加全事实 journal 断言的成功节点为 `1 passed in 1.77s`。
+- Task 15 需求矩阵 RED：REQ-020 至 REQ-030 提升为必须后，单节点因 11 项缺少自动映射得到 `1 failed`；补齐现存组件、正常及失败测试引用后，完整矩阵为 `2 passed in 2.14s`。
+- Task 15 DeepSeek 续块 TDD RED：真实工具调用暴露续块 `type=None` 后，新增单元节点稳定得到 `1 failed` 和 `invalid_response`；只允许已开始调用的空续块元数据后同一节点为 `1 passed in 0.64s`，Provider/assembler/流式类型联合为 `43 passed in 1.25s`，Task 15 相关联合回归为 `50 passed in 4.72s`。
+- Task 15 系统约束 TDD RED：新增配置式系统提示节点先因 `CODING_AGENT_SYSTEM_PROMPT` 不存在在收集阶段失败；实现不修改会话状态的注入后，ConversationManager 文件为 `12 passed in 0.61s`，系统约束、Provider 与 CLI 联合为 `38 passed in 2.24s`。
+- Task 15 plain 流输出 TDD RED：默认 `print` 把 `I`、`'ll`、` continue.` 输出为三行；同一响应连续写出并在模型事件边界补换行后，完整 CLI 集成文件为 `11 passed in 1.52s`。
+- Task 15 提交前受影响回归使用 WSL Python 3.11，运行 context、DeepSeek Provider、plain CLI、迭代二工作台和需求矩阵五个文件，退出码为 0，结果为 `46 passed in 4.79s`。宿主 PowerShell 直接调用 `uv` 因命令不存在而未启动测试，随后按项目 Linux-first 环境使用既有 `.venv` 完成复核，未安装或升级依赖。
+- 获批默认全量离线 pytest 使用 WSL Python 3.11.16，退出码 0，结果为 `398 passed, 12 deselected in 45.19s`；全量覆盖率退出码 0，结果为 `398 passed, 12 deselected in 48.25s`，总覆盖率 88%。12 项 deselected 均为显式 contract。
+- 全仓静态门禁最终结果：Ruff formatter 机械处理两处换行后，`ruff format --check .` 为 `115 files already formatted`，`ruff check .` 为 `All checks passed!`，`compileall -q src tests` 和 `git diff --check` 退出码均为 0；差异检查仅有本机 LF 转 CRLF 提示。
+- 获批真实 DeepSeek 首轮 12 节点为 `3 passed, 9 failed in 126.94s`，共同根因是合法续块 `type=None` 被误拒；TDD 修复后复跑为 `8 passed, 4 failed in 112.21s`，8 个文本、thinking/reasoning 回放、简单/嵌套工具和工具结果回传协议节点全部通过。4 个旧 E2E 当时仍使用 legacy Controller。
+- E2E 迁移到实际 `PermissionGate + ApplicationRunner + InteractionBroker + SessionStore` 后，受控诊断证明首轮三个并行工具调用完整返回 `finish_reason=tool_calls` 和有效 usage；旧 E2E 的规划态拒绝读取与迭代二 Plan 模式矛盾，已改用实际产品路径。后续成功闭环在第 4 轮、plain CLI 两次分别在生成 `update_plan` 参数时收到无 finish/usage 的不完整流，当时均以 `model_failure/invalid_response` 停止且未执行半成品；其余两个迁移后 E2E 没有在最终接线后单独复跑。plain CLI 日志未出现真实 Key。
+- 不完整流恢复快速迭代 RED：assembler、Controller、TUI 和 plain 的 6 个最小节点得到 `6 failed`，分别证明缺 finish 仍归为不可重试、Controller 只请求一次、TUI 未清除草稿且 plain 暴露内部事件名。最小实现把缺 finish 分类为 `incomplete_stream`，同一模型轮次最多请求两次，首个草稿不持久化且部分工具零执行，第二次仍不完整即停止；同一 6 节点为 `6 passed in 0.42s`，四个受影响文件联合为 `47 passed in 0.93s`。该恢复尚未复跑真实 API。
+- 不完整流恢复最终离线复核：Windows Python 运行四个受影响文件和需求矩阵为 `49 passed in 1.41s`，该解释器没有 Ruff 模块且未安装依赖；复用 WSL Python 3.11 `.venv` 后 formatter 机械处理 3 个文件，受影响 9 文件格式检查和 Ruff 均通过，同一测试集合为 `49 passed in 4.54s`，`compileall -q src tests` 退出码为 0。
+- 本地 commit 前再次使用既有 WSL Python 3.11 环境复核：`ruff format --check .` 为 `115 files already formatted`，`ruff check .` 为 `All checks passed!`，assembler、Controller、plain CLI、TUI reducer 和需求矩阵五个测试文件为 `49 passed in 4.35s`，`compileall -q src tests` 退出码为 0；该复核不联网、未调用真实 API，也未安装或升级依赖。
+- 不完整流恢复真实代表复跑经用户单独授权，只执行成功闭环节点，结果为 `1 failed in 52.84s`。前两轮共 3 个 `read_file` 调用完整返回 finish/usage 并成功执行；第三轮先产生普通文本，再开始 `update_plan` 参数并在描述字段中途停止，随后直接得到 `invalid_response`，没有 `MODEL_RETRY`。这证明本次错误发生在 DeepSeek SDK chunk 转项目事件的解析边界，早于 assembler 的“流结束但缺 finish”分类；当前单次重试没有覆盖该形态。现场保存在已忽略的 `tests/.demo_runs/20260830T143710Z-success-49eba467`，没有再次调用其他真实节点。
+- 提交前凭据/产物审计：`.env`、`tests/.demo_runs/`、`.coverage` 和 pytest/Ruff 缓存均被 `.gitignore` 覆盖且未跟踪；实际 `DEEPSEEK_API_KEY` 已加载但与全部已跟踪及未忽略文件的匹配数为 0。强模式扫描仅命中普通英文中的 `sk-` 假阳性，没有私钥、Bearer Token 或真实 Key；未跟踪文件只有 Task 15 预期的 recorder、presentation 和离线集成测试。
 
 - TDD RED：`python -m pytest tests/unit/test_types.py -q` 首次退出码为 1，因 `ModuleNotFoundError: coding_agent` 在收集阶段失败，符合包尚未实现的预期；
 - TDD GREEN：同一命令最终退出码为 0，结果为 `22 passed in 0.08s`；
@@ -234,25 +260,26 @@
 
 ## 尚未运行的较重测试
 
-Task 8 曾运行默认排除 contract 的全量 pytest 与覆盖率；Task 9 至 Task 14 按审批边界只运行受影响单元测试、明确的 Controller/恢复/权限/取消/CLI 集成节点、少量 Textual Pilot、少量旧路径兼容回归和受影响 Ruff，没有重新运行全量 pytest、整个集成文件或目录、覆盖率、真实 DeepSeek 协议及 Agent/CLI E2E，也没有运行人工 Linux 终端 TUI、真实终端动态 resize 或在新建干净环境中复核 README 安装路径。Task 14 仅执行了用户明确授权的 Textual extra 安装，没有安装其他开发依赖。这些较重操作仍需单独授权，其中真实 API 测试会联网并产生少量费用。
+Task 15 已获批并运行默认全量 pytest、全量覆盖率、12 个真实 DeepSeek contract/E2E 的联合复跑，以及成功闭环和 plain CLI 的迁移后诊断复跑；没有运行人工 Linux 终端 TUI、真实终端动态 resize，也没有在新建干净环境中复核 README 安装路径。4 个迁移后 E2E 尚未作为一组重新运行；不完整流单次重试已复跑一个真实成功闭环，但本次在更早的 SDK chunk 解析边界以 `invalid_response` 失败且没有触发重试，因此仍不能列为通过。Task 14 只安装了用户明确授权的 Textual extra，本轮没有安装或升级依赖。
 
 ## 已知风险
 
 - 开发周期短，必须优先完成可运行闭环；
 - WSL 系统默认 Python 仍为 3.8.10，项目验证必须显式使用 uv 管理的 Python 3.11 或仓库 `.venv`；
 - WSL 中原有 GitLab APT 软件源签名已过期，未来执行 `apt-get update` 会出现警告，但不影响当前 uv 环境；
-- DeepSeek 普通文本和单次工具调用已通过真实契约测试；多工具调用、错误响应和重试行为仍只由本地替身覆盖；
-- DeepSeek thinking 已可通过 Provider 构造或 `from_config(..., thinking_enabled=True)` 显式开启但默认关闭；Task 10 没有扩展全局配置或 CLI 开关，真实流式、thinking/reasoning 回放和工具调用协议仍待单独授权验证；
+- DeepSeek 真实文本流、thinking/reasoning 回放、工具续块、嵌套计划、完成参数和工具结果第二轮回传均已通过；交错多工具的确定性边界、错误响应和重试仍主要由本地替身覆盖。thinking 仍默认关闭，Task 10 没有增加全局配置或 CLI 开关；
+- `deepseek-v4-flash` 在本轮复杂 Agent 工具参数流中多次未返回 finish/usage 就结束。当前把该边界区分为 `incomplete_stream`，丢弃当前实时草稿并只重试同一模型轮次一次；两次均不完整才停止。任何重试都发生在新 assistant 和工具调用提交或执行之前，不重放既有工具；真实效果仍需复跑，且不能消除服务或 SDK 持续异常的风险；
+- 最新真实成功闭环还观察到另一种边界：SDK chunk 转换在部分 `update_plan` 参数之后直接产生 `invalid_response`，现有脱敏事件无法区分是 choices、delta、tool call index/type/function 还是其他字段形态不符合适配器约束。该错误同样发生在工具执行前，但不得在缺少字段级证据时直接放宽解析或扩大自动重试；
 - Bash 子进程不是完整沙箱，必须准确说明安全边界；
 - CommandPolicy 只识别明确危险模式，未识别 Shell 命令理论上仍可访问工作区外资源；
 - 当前验证证据按工具类型和结构化结果识别，并不解析任意命令语义；退出码为 0 只能证明该命令成功执行，不能单独证明任务逻辑正确；
 - 严格 Bash 会把未处理的顺序命令或管道失败视为整体失败，包括上游因 SIGPIPE 退出的管道；确需容忍时必须使用 `if`、`&&` 或 `||` 等条件结构显式表达；
 - Controller 和 Provider 使用线程安全 token 在 chunk 边界协作取消，并在观察到取消时关闭 SDK 流；若底层网络迭代器长时间阻塞在下一个 chunk，立即抢占仍取决于 Python 和 SDK；
 - 上下文估算使用字符数，不是厂商精确 token 计算；强制内容超限时会可靠终止而不是继续调用模型；
-- plain CLI 已通过统一 ApplicationRunner 使用权限门、broker、journal 和实时事件总线；`LiveEventBus` 是进程内尽力实时通道，不替代 journal，也不保证进程退出后的事件重放。`persistence_ambiguous` 仍未升级为统一应用级停止/恢复状态，副作用结果持久化不确定时的端到端禁止自动重放属于 Task 15。
+- plain CLI 与 TUI 已通过统一 ApplicationRunner 使用权限门、broker、journal 和实时事件总线；`LiveEventBus` 是进程内尽力实时通道，不替代 journal。关键 assistant、plan 和 tool facts 通过独立 recorder 写 journal；`persistence_ambiguous` 已有立即停止和禁止自动重放的端到端测试。
 - 取消是协作式安全边界：Provider 若阻塞在底层网络迭代器仍取决于 SDK 返回控制；Shell 可以终止进程组但不能撤销取消前已发生的外部副作用；文件原子替换完成后才报告取消，因此文件可能已经完整改变。
 - Textual 8.2.8 的 `Pilot.resize_terminal()` 在当前含隐藏复杂侧栏的控件树上存在 idle 等待不稳定；最终无头测试改为稳定宽终端挂载后直接验证应用响应式边界和窄面板 action。真实 `on_resize` 仍调用同一边界，但人工 Linux 终端动态 resize 尚未运行，不能据此宣称已完成人工兼容性验证。
-- 迭代二范围横跨 Provider、会话、权限和 TUI，必须遵循 Task 9 至 Task 15 的依赖顺序；真实 API、完整集成和人工 TUI 仍需要用户另行授权；
+- 迭代二 Task 9 至 Task 15 已完成实现与离线门禁；人工 TUI、干净安装和最终交付仍需要用户另行授权，真实 E2E 需要在远端流稳定后重新取得全绿证据；
 - 视频演示存在模型输出波动，需要提前固定简短场景并演练。
 
 ## 未决事项
@@ -263,7 +290,7 @@ Task 8 曾运行默认排除 contract 的全量 pytest 与覆盖率；Task 9 至
 
 ## 下一项具体任务
 
-Task 14 获得独立 commit 授权并提交后，下一项为 `docs/superpowers/plans/2026-08-29-iteration-2-reliable-workbench.md` 中的 Task 15：补充离线集成、持久化故障、需求追踪和文档收口。Task 15 的较重测试、commit 和后续 push 仍需分别审批，不得因 Task 14 完成而自动执行。
+先增加不含 SDK 对象或原始内容的 chunk 解析原因码，再请求同一真实成功闭环复跑授权；只有字段级证据表明错误属于可安全丢弃的当前模型轮次，才决定是否把该原因纳入单次重试。之后再评估迁移后四个 E2E、提交前审计和 Task 15 本地 commit；commit 与 push 仍分别审批。
 
 ## 更新规则
 

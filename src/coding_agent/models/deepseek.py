@@ -254,14 +254,15 @@ def _parse_stream_tool_call(
         index = raw_call.index
         if type(index) is not int or index < 0:
             raise TypeError("tool call index must be a non-negative integer")
-        if getattr(raw_call, "type", "function") != "function":
+        existing = tool_calls.get(index)
+        raw_type = getattr(raw_call, "type", "function")
+        if raw_type != "function" and not (existing is not None and raw_type is None):
             raise TypeError("unsupported tool call type")
         function = raw_call.function
         call_id = getattr(raw_call, "id", None)
         name = getattr(function, "name", None)
         arguments = getattr(function, "arguments", None)
         events: list[ModelStreamEvent] = []
-        existing = tool_calls.get(index)
         if existing is None:
             if not isinstance(call_id, str) or not call_id.strip():
                 raise TypeError("first tool call chunk must include id")

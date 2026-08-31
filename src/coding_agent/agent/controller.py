@@ -25,6 +25,7 @@ from coding_agent.observability.events import (
     emit_safely,
 )
 from coding_agent.permissions.gate import PermissionAction, PermissionGate
+from coding_agent.persistence.recorder import SessionRecorder, SessionRecordingError
 from coding_agent.planning.manager import PlanManager
 from coding_agent.session import SessionState, TaskSummary
 from coding_agent.tools.base import ToolError, ToolResult
@@ -38,6 +39,7 @@ from coding_agent.tools.control import (
 from coding_agent.tools.registry import ToolRuntime
 
 LoopStopReason = TerminationReason
+_MAX_INCOMPLETE_STREAM_ATTEMPTS = 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +101,7 @@ class AgentController:
         self._files_changed: list[str] = []
         self._verification_commands: list[str] = []
         self._verification_results: list[str] = []
+        self._session_recorder: SessionRecorder | None = None
 
     def _register_control_tools(self) -> None:
         names = ["update_plan", "finish_task"]
@@ -125,11 +128,26 @@ class AgentController:
         self._cancellation_token = token
         self.runtime.bind_cancellation_token(token)
 
+    def bind_session_recorder(self, recorder: SessionRecorder) -> None:
+        if not all(
+            callable(getattr(recorder, method, None))
+            for method in ("record_assistant", "record_plan", "record_tool_result")
+        ):
+            raise TypeError("recorder must implement SessionRecorder")
+        self._session_recorder = recorder
+
     def run_task(self, task: str) -> TaskReport:
         try:
             report = self._run_task(task)
         except KeyboardInterrupt:
             report = self._terminate(TerminationDecision.stop(TerminationReason.USER_CANCELLED))
+        except SessionRecordingError as exc:
+            report = self._terminate(
+                TerminationDecision.stop(
+                    TerminationReason.PERSISTENCE_ERROR,
+                    message=str(exc),
+                )
+            )
         except Exception:
             report = self._terminate(self.termination_policy.internal_error())
         self._finalize_task(task, report)
@@ -169,55 +187,86 @@ class AgentController:
                 return self._terminate(decision)
 
             self.state.iteration_count += 1
-            self._emit(
-                EventKind.MODEL_CALL_STARTED,
-                {
-                    "iteration": self.state.iteration_count,
-                    "message_count": len(context),
-                },
-            )
-            model_started_at = time.monotonic()
-            try:
-                response = collect_response(
-                    self.provider,
-                    context,
-                    self.runtime.schemas(),
-                    cancellation_token=self._cancellation_token,
-                    on_event=self._emit_model_stream_event,
-                )
-            except KeyboardInterrupt:
+            model_attempt = 1
+            while True:
                 self._emit(
-                    EventKind.MODEL_CALL_FAILED,
+                    EventKind.MODEL_CALL_STARTED,
                     {
                         "iteration": self.state.iteration_count,
-                        "error_type": "KeyboardInterrupt",
+                        "message_count": len(context),
+                        "attempt": model_attempt,
                     },
                 )
-                raise
-            except Exception as exc:
-                self.state.consecutive_error_count += 1
-                self._emit(
-                    EventKind.MODEL_CALL_FAILED,
-                    {
-                        "iteration": self.state.iteration_count,
-                        "error_type": type(exc).__name__,
-                    },
-                )
-                if self._cancellation_token.cancelled or (
-                    isinstance(exc, ModelProviderError) and exc.error_type == "cancelled"
-                ):
-                    return self._terminate(
-                        TerminationDecision.stop(TerminationReason.USER_CANCELLED)
+                model_started_at = time.monotonic()
+                try:
+                    response = collect_response(
+                        self.provider,
+                        context,
+                        self.runtime.schemas(),
+                        cancellation_token=self._cancellation_token,
+                        on_event=self._emit_model_stream_event,
                     )
-                return self._terminate(self.termination_policy.model_failure(str(exc)))
+                    break
+                except KeyboardInterrupt:
+                    self._emit(
+                        EventKind.MODEL_CALL_FAILED,
+                        {
+                            "iteration": self.state.iteration_count,
+                            "error_type": "KeyboardInterrupt",
+                        },
+                    )
+                    raise
+                except Exception as exc:
+                    error_type = (
+                        exc.error_type
+                        if isinstance(exc, ModelProviderError)
+                        else type(exc).__name__
+                    )
+                    can_retry_incomplete = (
+                        isinstance(exc, ModelProviderError)
+                        and exc.error_type == "incomplete_stream"
+                        and model_attempt < _MAX_INCOMPLETE_STREAM_ATTEMPTS
+                        and not self._cancellation_token.cancelled
+                    )
+                    if can_retry_incomplete:
+                        self._emit(
+                            EventKind.MODEL_RETRY,
+                            {
+                                "attempt": model_attempt,
+                                "next_attempt": model_attempt + 1,
+                                "max_attempts": _MAX_INCOMPLETE_STREAM_ATTEMPTS,
+                                "error_type": exc.error_type,
+                            },
+                        )
+                        model_attempt += 1
+                        continue
+                    self.state.consecutive_error_count += 1
+                    self._emit(
+                        EventKind.MODEL_CALL_FAILED,
+                        {
+                            "iteration": self.state.iteration_count,
+                            "error_type": error_type,
+                        },
+                    )
+                    if self._cancellation_token.cancelled or (
+                        isinstance(exc, ModelProviderError) and exc.error_type == "cancelled"
+                    ):
+                        return self._terminate(
+                            TerminationDecision.stop(TerminationReason.USER_CANCELLED)
+                        )
+                    return self._terminate(self.termination_policy.model_failure(str(exc)))
 
+            usage = response.usage.to_dict()
+            self.state.context_statistics["api_usage"] = usage
+            if self._session_recorder is not None:
+                self._session_recorder.record_assistant(response.message)
             self._emit(
                 EventKind.MODEL_CALL_COMPLETED,
                 {
                     "iteration": self.state.iteration_count,
                     "duration_ms": round((time.monotonic() - model_started_at) * 1000),
                     "finish_reason": response.finish_reason,
-                    "usage": response.usage.to_dict(),
+                    "usage": usage,
                     "tool_call_count": len(response.message.tool_calls),
                 },
             )
@@ -252,6 +301,8 @@ class AgentController:
                 )
                 result = self._execute_call(call)
                 if call.name == "update_plan" and result.success:
+                    if self._session_recorder is not None:
+                        self._session_recorder.record_plan(self.state.current_plan)
                     self._emit(
                         EventKind.PLAN_UPDATED,
                         {"items": [item.to_dict() for item in self.state.current_plan]},
@@ -264,9 +315,22 @@ class AgentController:
                         "success": result.success,
                         "error": (result.error.to_dict() if result.error is not None else None),
                         "metadata": result.metadata,
+                        "result": result.to_dict(),
                     },
                 )
                 self._append_tool_result(result)
+                if (
+                    result.error is not None
+                    and result.error.type == TerminationReason.PERSISTENCE_AMBIGUOUS.value
+                ):
+                    return self._terminate(
+                        TerminationDecision.stop(
+                            TerminationReason.PERSISTENCE_AMBIGUOUS,
+                            message=result.error.message,
+                        )
+                    )
+                if self._session_recorder is not None:
+                    self._session_recorder.record_tool_result(result)
                 self.termination_policy.observe_tool_result(self.state, call, result)
                 self._record_task_evidence(call, result)
 

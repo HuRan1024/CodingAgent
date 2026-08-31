@@ -15,7 +15,7 @@ from coding_agent.config import (
     ConfigurationError,
     load_project_environment,
 )
-from coding_agent.context.manager import ConversationManager
+from coding_agent.context.manager import CODING_AGENT_SYSTEM_PROMPT, ConversationManager
 from coding_agent.interaction.broker import InteractionBroker
 from coding_agent.interaction.types import (
     InteractionDecision,
@@ -31,6 +31,7 @@ from coding_agent.observability.live_bus import LiveEventBus
 from coding_agent.permissions.gate import PermissionGate
 from coding_agent.persistence.journal import PersistenceError, SessionEventKind
 from coding_agent.persistence.store import SessionRecoveryStatus, SessionStore, SnapshotWriteError
+from coding_agent.presentation import format_context, format_model_retry, format_plan
 from coding_agent.session import SessionState
 from coding_agent.tools.base import ToolLimits
 from coding_agent.tools.registry import create_default_runtime
@@ -43,6 +44,8 @@ _HELP_TEXT = """Available commands:
   /rename <title>       Rename the current session
   /archive              Archive the current session
   /clear                Clear active context while retaining its journal
+  /plan                 Show the current plan
+  /context              Show context estimate, trimming, and last API usage
   /status               Show current project and session
   /exit                 Exit the session"""
 
@@ -131,6 +134,8 @@ class InteractiveSession:
         self.controller_factory = controller_factory
         self.input_fn = input_fn
         self.output_fn = output_fn
+        self._terminal_streaming = output_fn is print
+        self._stream_line_open = False
         self._streamed_text_parts: list[str] = []
         self._unsubscribe_live_events: Callable[[], None] | None = None
         self._attach_controller(controller)
@@ -197,6 +202,12 @@ class InteractiveSession:
                     return True
             self.output_fn("Session context cleared.")
             return True
+        if normalized == "/plan":
+            self.output_fn(format_plan(self.state.current_plan))
+            return True
+        if normalized == "/context":
+            self.output_fn(format_context(self.state.context_statistics))
+            return True
         if normalized == "/status":
             if self.session_store is None:
                 self.output_fn(f"Session {self.state.session_id}")
@@ -249,21 +260,31 @@ class InteractiveSession:
             delta = event.data.get("delta")
             if kind == ModelStreamEventKind.TEXT_DELTA.value and isinstance(delta, str):
                 self._streamed_text_parts.append(delta)
-                self.output_fn(delta)
+                if self._terminal_streaming:
+                    print(delta, end="", flush=True)
+                    self._stream_line_open = True
+                else:
+                    self.output_fn(delta)
             elif kind == ModelStreamEventKind.REASONING_DELTA.value and isinstance(delta, str):
+                self._finish_stream_line()
                 self.output_fn(f"[reasoning] {delta}")
             return
-        if event.kind is EventKind.TOOL_CALL_STARTED:
+        self._finish_stream_line()
+        if event.kind is EventKind.MODEL_RETRY:
+            self._streamed_text_parts.clear()
+            self.output_fn(format_model_retry(event.data))
+        elif event.kind is EventKind.TOOL_CALL_STARTED:
             self.output_fn(f"Running tool: {event.data.get('tool_name', 'unknown')}")
         elif event.kind is EventKind.TOOL_CALL_COMPLETED:
             status = "completed" if event.data.get("success") else "failed"
             self.output_fn(f"Tool {event.data.get('tool_name', 'unknown')} {status}.")
-        elif event.kind in {EventKind.MODEL_CALL_FAILED, EventKind.MODEL_RETRY}:
+        elif event.kind is EventKind.MODEL_CALL_FAILED:
             self.output_fn(f"Model event: {event.kind.value}.")
 
     def request(self, request: InteractionRequest) -> InteractionDecision:
         if not isinstance(request, InteractionRequest):
             raise TypeError("request must be InteractionRequest")
+        self._finish_stream_line()
         self.output_fn(request.body)
         options = "/".join(request.options)
         prompt = f"[{options}] " if options else "response> "
@@ -330,6 +351,7 @@ class InteractiveSession:
                 return 1
 
     def _present_report(self, report: TaskReport) -> None:
+        self._finish_stream_line()
         if report.succeeded:
             self.output_fn(report.summary or "Task completed.")
             return
@@ -340,6 +362,11 @@ class InteractiveSession:
             self.output_fn(f"Task stopped ({report.stop_reason.value}): {report.error}")
             return
         self.output_fn(f"Task stopped: {report.stop_reason.value}")
+
+    def _finish_stream_line(self) -> None:
+        if self._terminal_streaming and self._stream_line_open:
+            print()
+            self._stream_line_open = False
 
     def _require_session_lifecycle(
         self,
@@ -476,7 +503,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             runtime=runtime,
             state=state,
             max_iterations=config.max_iterations,
-            conversation_manager=ConversationManager(),
+            conversation_manager=ConversationManager(
+                system_prompt=CODING_AGENT_SYSTEM_PROMPT,
+            ),
             event_sink=bus,
             permission_gate=permission_gate,
         )

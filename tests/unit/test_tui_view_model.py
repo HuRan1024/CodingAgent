@@ -161,3 +161,29 @@ def test_model_failure_discards_partial_draft_and_adds_sanitized_error() -> None
     assert state.timeline[-1].kind is TimelineKind.ERROR
     assert state.timeline[-1].body == "Model request failed (connection_error)."
     assert "partial secret" not in state.timeline[-1].body
+
+
+def test_model_retry_discards_partial_draft_and_adds_concise_status() -> None:
+    state = reduce_event(
+        WorkbenchState(),
+        _event(EventKind.MODEL_STREAM_EVENT, text_delta("discarded draft").to_dict()),
+    )
+
+    state = reduce_event(
+        state,
+        _event(
+            EventKind.MODEL_RETRY,
+            {
+                "attempt": 1,
+                "next_attempt": 2,
+                "max_attempts": 2,
+                "error_type": "incomplete_stream",
+            },
+        ),
+    )
+
+    assert state.draft_text == ""
+    assert state.draft_reasoning == ""
+    assert state.timeline[-1].kind is TimelineKind.STATUS
+    assert state.timeline[-1].body == "Model response was incomplete; retrying (1/1)."
+    assert "discarded draft" not in state.timeline[-1].body

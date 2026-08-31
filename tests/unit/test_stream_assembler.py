@@ -85,7 +85,7 @@ def test_assembler_rejects_invalid_streams(events) -> None:
         [usage_event(UsageInfo(prompt_tokens=1, completion_tokens=0, total_tokens=1))],
     ],
 )
-def test_assembler_rejects_stream_without_finishable_message(events) -> None:
+def test_assembler_reports_retryable_incomplete_stream_when_finish_is_missing(events) -> None:
     assembler = ModelStreamAssembler()
     for event in events:
         assembler.accept(event)
@@ -93,7 +93,8 @@ def test_assembler_rejects_stream_without_finishable_message(events) -> None:
     with pytest.raises(ModelProviderError) as caught:
         assembler.finish()
 
-    assert caught.value.error_type == "invalid_response"
+    assert caught.value.error_type == "incomplete_stream"
+    assert caught.value.retryable is True
 
 
 def test_assembler_rejects_duplicate_usage() -> None:

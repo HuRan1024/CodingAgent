@@ -363,6 +363,73 @@ def test_interactive_session_does_not_repeat_fully_streamed_final_text(
     assert output == ["streamed answer"]
 
 
+def test_default_plain_output_keeps_text_deltas_on_one_line(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    state = SessionState.new(tmp_path)
+    session = InteractiveSession(
+        controller=RecordingController(),  # type: ignore[arg-type]
+        state=state,
+    )
+
+    for delta in ("I", "'ll", " continue."):
+        session.show_event(
+            AgentEvent.now(
+                EventKind.MODEL_STREAM_EVENT,
+                session_id=state.session_id,
+                data=text_delta(delta).to_dict(),
+            )
+        )
+    session.show_event(
+        AgentEvent.now(
+            EventKind.MODEL_CALL_COMPLETED,
+            session_id=state.session_id,
+            data={},
+        )
+    )
+
+    assert capsys.readouterr().out == "I'll continue.\n"
+
+
+def test_plain_output_explains_incomplete_stream_retry_without_internal_noise(
+    tmp_path: Path,
+) -> None:
+    state = SessionState.new(tmp_path)
+    output: list[str] = []
+    session = InteractiveSession(
+        controller=RecordingController(),  # type: ignore[arg-type]
+        state=state,
+        output_fn=output.append,
+    )
+    session.show_event(
+        AgentEvent.now(
+            EventKind.MODEL_STREAM_EVENT,
+            session_id=state.session_id,
+            data=text_delta("discarded draft").to_dict(),
+        )
+    )
+
+    session.show_event(
+        AgentEvent.now(
+            EventKind.MODEL_RETRY,
+            session_id=state.session_id,
+            data={
+                "attempt": 1,
+                "next_attempt": 2,
+                "max_attempts": 2,
+                "error_type": "incomplete_stream",
+            },
+        )
+    )
+
+    assert output == [
+        "discarded draft",
+        "Model response was incomplete; retrying (1/1).",
+    ]
+    assert session._streamed_text_parts == []
+
+
 def test_main_without_workspace_uses_current_directory_and_project_env(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

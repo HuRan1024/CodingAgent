@@ -25,6 +25,8 @@ class TerminationReason(StrEnum):
     MAX_ITERATIONS = "max_iterations"
     MODEL_FAILURE = "model_failure"
     MODEL_ERROR = "model_failure"
+    PERSISTENCE_ERROR = "persistence_error"
+    PERSISTENCE_AMBIGUOUS = "persistence_ambiguous"
     INTERNAL_ERROR = "internal_error"
     ASSISTANT_RESPONSE = "assistant_response"
 

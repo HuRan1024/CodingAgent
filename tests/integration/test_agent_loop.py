@@ -556,6 +556,65 @@ def test_controller_discards_partial_message_when_stream_fails(tmp_path) -> None
     assert all("partial draft" not in (message.content or "") for message in state.messages)
 
 
+def test_controller_retries_one_incomplete_model_turn_without_executing_partial_tool(
+    tmp_path,
+) -> None:
+    sink = RecordingEventSink()
+    controller, provider, tool, state = _controller(
+        tmp_path,
+        [
+            [
+                tool_start(index=0, call_id="partial-1", name="echo"),
+                tool_delta(index=0, arguments_delta='{"value":"never executed'),
+            ],
+            [text_delta("recovered response"), finish_event("stop")],
+        ],
+        event_sink=sink,
+    )
+
+    report = controller.run_task("recover an incomplete model turn")
+
+    assert report.stop_reason is TerminationReason.ASSISTANT_RESPONSE
+    assert report.final_text == "recovered response"
+    assert len(provider.requests) == 2
+    assert tool.values == []
+    assert [message.content for message in state.messages] == [
+        "recover an incomplete model turn",
+        "recovered response",
+    ]
+    retry_events = [event for event in sink.events if event["kind"] == EventKind.MODEL_RETRY.value]
+    assert [event["data"] for event in retry_events] == [
+        {
+            "attempt": 1,
+            "next_attempt": 2,
+            "max_attempts": 2,
+            "error_type": "incomplete_stream",
+        }
+    ]
+
+
+def test_controller_stops_after_one_incomplete_stream_retry(tmp_path) -> None:
+    sink = RecordingEventSink()
+    controller, provider, tool, state = _controller(
+        tmp_path,
+        [
+            [text_delta("first discarded draft")],
+            [text_delta("second discarded draft")],
+            [text_delta("must not run"), finish_event("stop")],
+        ],
+        event_sink=sink,
+    )
+
+    report = controller.run_task("stop after bounded retry")
+
+    assert report.stop_reason is TerminationReason.MODEL_FAILURE
+    assert len(provider.requests) == 2
+    assert provider.remaining_responses == 1
+    assert tool.values == []
+    assert [message.role for message in state.messages] == [MessageRole.USER]
+    assert sum(event["kind"] == EventKind.MODEL_RETRY.value for event in sink.events) == 1
+
+
 def test_controller_cancels_stream_without_committing_partial_message(tmp_path) -> None:
     registry = ToolRegistry()
     registry.register(OrderedEchoTool())

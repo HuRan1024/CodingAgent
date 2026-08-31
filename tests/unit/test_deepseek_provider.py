@@ -280,6 +280,47 @@ def test_provider_parses_multiple_tool_calls() -> None:
     assert response.finish_reason == "tool_calls"
 
 
+def test_provider_accepts_tool_argument_deltas_with_null_continuation_metadata() -> None:
+    chunks = _response(
+        content=None,
+        tool_calls=[_tool_call(0, "call-1", "read_file", '{"path"')],
+        finish_reason="tool_calls",
+    )
+    chunks.insert(
+        1,
+        SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    delta=SimpleNamespace(
+                        content=None,
+                        reasoning_content=None,
+                        tool_calls=[
+                            SimpleNamespace(
+                                index=0,
+                                id=None,
+                                type=None,
+                                function=SimpleNamespace(name=None, arguments=':"README.md"}'),
+                            )
+                        ],
+                    ),
+                    finish_reason=None,
+                )
+            ],
+            usage=None,
+        ),
+    )
+    provider = DeepSeekProvider(
+        client=RecordingClient(chunks),
+        model="deepseek-v4-flash",
+    )
+
+    response = provider.complete([Message(role=MessageRole.USER, content="inspect")], [])
+
+    assert [call.to_dict() for call in response.message.tool_calls] == [
+        {"id": "call-1", "name": "read_file", "arguments": {"path": "README.md"}}
+    ]
+
+
 @pytest.mark.parametrize("arguments", ["not-json", "[]", "null"])
 def test_provider_rejects_tool_arguments_that_are_not_json_objects(arguments: str) -> None:
     provider = DeepSeekProvider(

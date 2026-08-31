@@ -5,8 +5,8 @@
 - 项目：CodingAgent
 - 用途：定义测试层级、关键场景、证据要求和测试执行审批
 - 适用范围：核心控制逻辑、模型适配器、本地工具、CLI、迭代二 TUI/恢复和最终演示
-- 当前状态：迭代一自动测试和 Task 8 离线质量门禁已通过；迭代二测试范围已确认、尚未实现
-- 最后核对日期：2026-08-29
+- 当前状态：迭代一基线和迭代二 Task 9 至 Task 15 离线场景已实现；本轮全面与真实 API 结果以项目状态为准
+- 最后核对日期：2026-08-30
 - 权威内容：测试分类、核心场景和轻重测试判定
 
 ## 1. 测试目标
@@ -105,7 +105,7 @@ Textual Pilot 测试覆盖会话选择、流式文本、工具展开、权限允
 | UT-017 | REQ-018 | 嵌套事件含认证字段和显式敏感值 | 递归脱敏且保留 usage，sink 异常不影响主流程 | 已通过 |
 | UT-018 | REQ-009 | 顺序命令或管道前段失败，或调用方用 `||` 显式恢复 | 未处理失败停止后续动作并返回非零；显式恢复仍可返回成功 | 已通过 |
 | IT-001 | REQ-002/007 | FakeModel 多轮工具序列 | 工具结果进入下一轮模型上下文 | 已通过 |
-| IT-002 | REQ-012/014/015/017 | 首次测试失败 | Agent 修正、再次验证并有证据完成 | FakeModel 与真实 DeepSeek E2E 均已通过 |
+| IT-002 | REQ-012/014/015/017 | 首次测试失败 | Agent 修正、再次验证并有证据完成 | FakeModel 当前通过；真实 DeepSeek 历史通过，Task 15 stream-first 复跑受远端不完整流阻断 |
 | IT-003 | REQ-001/002/003/019 | 同一 CLI 依次处理两个任务 | 第二个任务可引用第一个任务摘要但不重放原始工具输出 | 已通过 |
 | IT-004 | REQ-019 | `/help`、`/clear`、`/exit`、空输入、EOF 与 Ctrl+C | 命令可预测，清理保留会话 ID/工作区，输入中断不创建任务 | 已通过 |
 | IT-005 | REQ-018 | Controller 执行计划工具后由普通文本停止 | 生命周期事件顺序、模型耗时、工具 metadata 和终止原因可观察 | 已通过 |
@@ -115,10 +115,10 @@ Textual Pilot 测试覆盖会话选择、流式文本、工具展开、权限允
 | CT-003 | REQ-005/007 | 回传 assistant tool call 和对应 tool result | 下一轮返回最终文本且不重复调用工具 | 已通过 |
 | CT-004 | REQ-012/013 | 模型获得 `update_plan` 嵌套 Schema | 返回完整且可解析的计划项参数 | 已通过 |
 | CT-005 | REQ-015 | 模型获得 `finish_task` Schema | 返回三个完整报告字段 | 已通过 |
-| E2E-001 | REQ-012/014/015 | 演示项目含明确缺陷和失败测试 | Agent 规划、修改、验证并以 `finish_task` 完成 | 已通过 |
-| E2E-002 | REQ-014/017 | 要求修改前运行固定失败测试 | Agent 观察真实非零退出码、修正并成功复测 | 已通过 |
-| E2E-003 | REQ-001/002/003 | 同一 Controller 连续执行两个只读任务 | 第二个请求使用首个任务摘要且不重放旧 tool 消息 | 已通过 |
-| E2E-004 | REQ-001/018 | 从真实 `coding_agent.cli` 入口执行演示任务 | CLI 正式成功且 stdout/stderr 不含真实 API Key | 已通过 |
+| E2E-001 | REQ-012/014/015 | 演示项目含明确缺陷和失败测试 | Agent 规划、修改、验证并以 `finish_task` 完成 | 迭代一历史通过；Task 15 实际工作台复跑在无 finish 的远端工具流停止 |
+| E2E-002 | REQ-014/017 | 要求修改前运行固定失败测试 | Agent 观察真实非零退出码、修正并成功复测 | 迭代一历史通过；Task 15 联合复跑未取得当前通过证据 |
+| E2E-003 | REQ-001/002/003 | 同一 Controller 连续执行两个只读任务 | 第二个请求使用首个任务摘要且不重放旧 tool 消息 | 迭代一历史通过；Task 15 联合复跑未取得当前通过证据 |
+| E2E-004 | REQ-001/018 | 从真实 `coding_agent.cli` 入口执行演示任务 | CLI 正式成功且 stdout/stderr 不含真实 API Key | 迭代一历史通过；Task 15 plain CLI 复跑安全停止且无 Key 泄漏，但未正式成功 |
 
 Task 4 的 Provider 单元测试全部使用本地响应和异常替身，不实例化真实网络客户端。`tests/contract/test_deepseek_api.py` 只在显式选择 `contract` 标记且环境中存在 API Key 时调用真实接口。2026 年 8 月 28 日经用户授权，扩展后的五个场景在 WSL Python 3.11.16 下得到 `5 passed in 32.60s`，并在 Windows Python 3.11.9 下交叉验证为 `5 passed in 22.60s`；后续重复运行仍需单独授权。
 
@@ -140,23 +140,31 @@ Task 6 单元测试覆盖 TaskSummary 严格序列化、当前任务边界、上
 
 Task 8 离线质量门禁使用 WSL Python 3.11.16：`ruff format --check .` 和 `ruff check .` 通过；默认 pytest 为 `200 passed, 9 deselected in 27.12s`；覆盖率复跑为 `200 passed, 9 deselected in 21.71s`，总覆盖率 91%。九个 deselected 节点是需另行授权、联网并可能产生费用的 contract，不计作离线失败。
 
-## 5. 迭代二计划测试矩阵
+2026 年 8 月 30 日经用户授权完成 Task 15 全面验证。默认全量 pytest 使用 WSL Python 3.11.16，结果为 `398 passed, 12 deselected in 45.19s`；覆盖率复跑为 `398 passed, 12 deselected in 48.25s`，总覆盖率 88%。全仓 formatter 为 `115 files already formatted`，Ruff 为 `All checks passed!`，compileall 与差异检查退出码为 0。
 
-下表是计划，不表示已经创建测试或通过验证：
+同日真实 `deepseek-v4-flash` 联合运行 12 个 contract/E2E：首轮为 `3 passed, 9 failed`，据真实 SDK chunk 补充续块 `type=None` 回归并最小修复后为 `8 passed, 4 failed in 112.21s`。通过项覆盖文本流、thinking/reasoning 回放、简单与嵌套工具参数、`finish_task` 和工具结果回传；4 个失败项当时仍使用迭代一 legacy Controller，不能都归因为远端流。后续把 E2E 迁移到实际 PermissionGate/ApplicationRunner/InteractionBroker/SessionStore，并为生产上下文加入固定工作流约束；成功闭环和 plain CLI 的迁移后代表复跑多次观察到 `update_plan` 参数 JSON 中途结束且无 finish/usage，其余两个迁移后节点尚未单独复跑。核心当时以 `invalid_response` 安全停止，没有保存 assistant 草稿、执行部分参数或泄漏 API Key；随后增加的 `incomplete_stream` 边界只重试当前模型轮次一次，离线恢复测试已通过但尚未真实复跑。当前四个 E2E 应标记为“尚无全绿证据”，不得写成“全部因远端失败”“未验证”或“已通过”。
+
+不完整流恢复采用快速、小范围回归：6 个新增或调整节点先得到 `6 failed`，最小实现后为 `6 passed in 0.42s`；WSL Python 3.11 最终运行 assembler、Controller、TUI reducer、plain CLI 和需求矩阵为 `49 passed in 4.54s`，受影响 9 文件 Ruff 与格式检查通过，compileall 退出码为 0。该离线复核本身只能证明重试边界的确定性行为，随后真实代表节点的结果另记如下。
+
+随后经用户单独授权复跑迁移后的真实成功闭环，结果为 `1 failed in 52.84s`。前两轮 3 个只读工具调用完整成功，第三轮 `update_plan` 参数流在描述字段中途停止并直接映射为 `invalid_response`；事件中没有 `MODEL_RETRY`，表明异常发生在 SDK chunk 转内部事件的解析阶段，而非 assembler 检测缺 finish 的阶段。该节点没有执行部分计划参数，也没有继续运行其他真实 E2E；需要先补充脱敏原因码再决定下一次真实诊断。
+
+## 5. 迭代二测试矩阵
+
+下表中的“已通过”表示对应离线测试节点已实际运行；真实 DeepSeek 和人工终端验证单独记录，不由离线替身推断：
 
 | 场景 ID | 对应需求 | 预期证据 | 状态 |
 |---|---|---|---|
-| I2-UT-001 | REQ-023/024 | 文本、reasoning、交错多工具和 usage 聚合为唯一 ModelResponse | 计划中：Task 10 |
-| I2-UT-002 | REQ-023/028 | 流中断或取消不提交半成品 assistant 消息，不执行部分工具调用 | 计划中：Task 10 |
-| I2-UT-003 | REQ-021/025 | 同项目多会话隔离，快照+journal 可恢复，跨项目 resume 被拒绝 | 计划中：Task 11 |
-| I2-UT-004 | REQ-025 | 尾部损坏可忽略，中间损坏显式失败，持久化歧义不自动重跑 | 计划中：Task 11、Task 15 |
-| I2-UT-005 | REQ-020/026 | 三种权限模式、计划版本审批和结构变化撤销批准 | 计划中：Task 12 |
-| I2-UT-006 | REQ-027 | ask_user/权限/计划请求持久化并在恢复后继续等待 | 计划中：Task 12 |
-| I2-UT-007 | REQ-028 | CancellationToken 终止模型流和 Shell 进程组，保留部分有界输出 | 计划中：Task 13 |
-| I2-IT-001 | REQ-020 至 REQ-030 | TUI 中完成计划—批准—修改—失败—修复—验证—恢复闭环 | 计划中：Task 15 |
-| I2-IT-002 | REQ-021/025/028 | 流中断与持久化故障恢复均无不明确重复副作用 | 计划中：Task 15 |
+| I2-UT-001 | REQ-023/024 | 文本、reasoning、交错多工具和 usage 聚合为唯一 ModelResponse | 已通过：Task 10 |
+| I2-UT-002 | REQ-023/028 | 流中断或取消不提交半成品 assistant 消息，不执行部分工具调用 | 已通过：Task 10、Task 15 |
+| I2-UT-003 | REQ-021/025 | 同项目多会话隔离，快照+journal 可恢复，跨项目 resume 被拒绝 | 已通过：Task 11、Task 15 |
+| I2-UT-004 | REQ-025 | 尾部损坏可忽略，中间损坏显式失败，持久化歧义不自动重跑 | 已通过：Task 11、Task 15 |
+| I2-UT-005 | REQ-020/026 | 三种权限模式、计划版本审批和结构变化撤销批准 | 已通过：Task 12 |
+| I2-UT-006 | REQ-027 | ask_user/权限/计划请求持久化并在恢复后继续等待 | 已通过：Task 12 |
+| I2-UT-007 | REQ-028 | CancellationToken 终止模型流和 Shell 进程组，保留部分有界输出 | 已通过：Task 13 |
+| I2-IT-001 | REQ-020 至 REQ-030 | 创建会话、流式计划、批准、修改、失败验证、修复、成功验证、完成与恢复保持一致 | 已通过：Task 15 |
+| I2-IT-002 | REQ-021/025/028 | 流中断与持久化故障恢复均无不明确重复副作用 | 已通过：Task 15 |
 
-这些场景在真实组件和测试函数存在前不得加入当前“已通过”矩阵。Task 15 扩展 `tests/integration/test_requirement_matrix.py` 时，必须为 REQ-020 至 REQ-030 提供现存组件、正常路径和失败路径引用。
+`tests/integration/test_iteration2_workbench.py` 提供 Task 15 的五个确定性闭环；`tests/integration/test_requirement_matrix.py` 为 REQ-001 至 REQ-030 提供现存组件、正常路径和失败路径引用。自动矩阵校验引用存在，不替代实际 pytest 运行记录。
 
 ## 6. 轻量与较重测试
 
