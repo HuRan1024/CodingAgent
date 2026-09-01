@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import sys
 from collections import deque
 from types import SimpleNamespace
 
 import pytest
 
 from coding_agent.cancellation import CancellationToken
+from coding_agent.config import AgentConfig
 from coding_agent.models.base import ModelProviderError
 from coding_agent.models.deepseek import DeepSeekProvider
 from coding_agent.models.streaming import ModelStreamEventKind
@@ -192,7 +194,7 @@ def _reasoning_chunk(reasoning_content: str) -> SimpleNamespace:
     )
 
 
-def test_provider_serializes_internal_messages_and_disables_thinking() -> None:
+def test_provider_serializes_internal_messages_and_enables_thinking_by_default() -> None:
     client = RecordingClient(_response(content="done"))
     provider = DeepSeekProvider(client=client, model="deepseek-v4-flash")
     messages = [
@@ -246,11 +248,62 @@ def test_provider_serializes_internal_messages_and_disables_thinking() -> None:
                 {"role": "tool", "content": "contents", "tool_call_id": "call-1"},
             ],
             "tools": tools,
+            "max_tokens": 32_768,
             "stream": True,
             "stream_options": {"include_usage": True},
-            "extra_body": {"thinking": {"type": "disabled"}},
+            "extra_body": {"thinking": {"type": "enabled"}},
         }
     ]
+
+
+@pytest.mark.parametrize(
+    ("thinking_enabled", "expected_type"),
+    [(True, "enabled"), (False, "disabled")],
+)
+def test_provider_from_config_uses_thinking_setting(
+    monkeypatch: pytest.MonkeyPatch,
+    thinking_enabled: bool,
+    expected_type: str,
+) -> None:
+    client = RecordingClient(_response(content="done"))
+    monkeypatch.setitem(
+        sys.modules,
+        "openai",
+        SimpleNamespace(OpenAI=lambda **_kwargs: client),
+    )
+    provider = DeepSeekProvider.from_config(
+        AgentConfig(api_key="test-only-key", thinking_enabled=thinking_enabled)
+    )
+
+    provider.complete([Message(role=MessageRole.USER, content="inspect")], [])
+
+    assert client.completions.requests[0]["extra_body"] == {"thinking": {"type": expected_type}}
+
+
+def test_provider_exposes_model_aligned_capabilities() -> None:
+    provider = DeepSeekProvider(
+        client=RecordingClient(_response(content="done")),
+        model="deepseek-v4-flash",
+    )
+
+    capabilities = provider.capabilities
+
+    assert capabilities.context_window_tokens == 1_048_576
+    assert capabilities.max_output_tokens == 32_768
+    assert capabilities.source == "model_catalog"
+    assert capabilities.budget.effective_input_tokens == 895_353
+    assert capabilities.budget.compact_trigger_tokens == 716_282
+    assert capabilities.budget.compact_target_tokens == 447_676
+
+
+def test_provider_uses_conservative_capability_for_unknown_model() -> None:
+    provider = DeepSeekProvider(
+        client=RecordingClient(_response(content="done")),
+        model="custom-model",
+    )
+
+    assert provider.capabilities.context_window_tokens == 65_536
+    assert provider.capabilities.source == "conservative_default"
 
 
 def test_provider_parses_text_finish_reason_and_usage() -> None:

@@ -9,7 +9,9 @@ from importlib.util import find_spec
 from pathlib import Path
 
 from coding_agent.agent.controller import AgentController, TaskReport
+from coding_agent.agent.termination import TerminationPolicy
 from coding_agent.application.runner import ApplicationRunner
+from coding_agent.commands import render_plain_help
 from coding_agent.config import (
     AgentConfig,
     ConfigurationError,
@@ -36,18 +38,7 @@ from coding_agent.session import SessionState
 from coding_agent.tools.base import ToolLimits
 from coding_agent.tools.registry import create_default_runtime
 
-_HELP_TEXT = """Available commands:
-  /help                 Show this help
-  /new                  Create and switch to a new session
-  /sessions             List sessions for this project
-  /resume <session-id>  Resume a session from this project
-  /rename <title>       Rename the current session
-  /archive              Archive the current session
-  /clear                Clear active context while retaining its journal
-  /plan                 Show the current plan
-  /context              Show context estimate, trimming, and last API usage
-  /status               Show current project and session
-  /exit                 Exit the session"""
+_HELP_TEXT = render_plain_help()
 
 
 def _select_frontend(
@@ -136,6 +127,7 @@ class InteractiveSession:
         self.output_fn = output_fn
         self._terminal_streaming = output_fn is print
         self._stream_line_open = False
+        self._reasoning_status_shown = False
         self._streamed_text_parts: list[str] = []
         self._unsubscribe_live_events: Callable[[], None] | None = None
         self._attach_controller(controller)
@@ -243,7 +235,10 @@ class InteractiveSession:
             self.session_store.append_event(
                 self.state.session_id,
                 SessionEventKind.TASK_TERMINATED,
-                {"reason": report.stop_reason.value},
+                {
+                    "reason": report.stop_reason.value,
+                    "resumable": self.state.active_task_start_index is not None,
+                },
             )
             try:
                 self.session_store.snapshot(self.state)
@@ -255,6 +250,9 @@ class InteractiveSession:
         return report
 
     def show_event(self, event: AgentEvent) -> None:
+        if event.kind is EventKind.MODEL_CALL_STARTED:
+            self._reasoning_status_shown = False
+            return
         if event.kind is EventKind.MODEL_STREAM_EVENT:
             kind = event.data.get("kind")
             delta = event.data.get("delta")
@@ -266,8 +264,10 @@ class InteractiveSession:
                 else:
                     self.output_fn(delta)
             elif kind == ModelStreamEventKind.REASONING_DELTA.value and isinstance(delta, str):
-                self._finish_stream_line()
-                self.output_fn(f"[reasoning] {delta}")
+                if not self._reasoning_status_shown:
+                    self._finish_stream_line()
+                    self.output_fn("正在分析任务与下一步操作…")
+                    self._reasoning_status_shown = True
             return
         self._finish_stream_line()
         if event.kind is EventKind.MODEL_RETRY:
@@ -503,8 +503,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             runtime=runtime,
             state=state,
             max_iterations=config.max_iterations,
+            termination_policy=TerminationPolicy(
+                max_iterations=config.max_iterations,
+                total_timeout_seconds=config.task_timeout_seconds,
+            ),
             conversation_manager=ConversationManager(
                 system_prompt=CODING_AGENT_SYSTEM_PROMPT,
+                capabilities=provider.capabilities,
             ),
             event_sink=bus,
             permission_gate=permission_gate,

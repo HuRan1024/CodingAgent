@@ -66,7 +66,7 @@ Textual TUI┘         │                  │                    │
 
 工具参数在流完整结束前保持原始字符串，只有 assembler 确认调用完整后才解析 JSON、构造 `ToolCall` 并交给 ToolRuntime。部分参数、缺失结束事件或非法 JSON 不得执行。
 
-`Message` 增加可选 `reasoning_content`，并参与严格序列化、会话恢复和上下文裁剪。DeepSeek thinking 默认关闭，但配置可启用；一旦 thinking 与工具调用同时使用，assistant 的 `reasoning_content` 必须随相应工具调用历史回传。TUI 可折叠显示 reasoning，不要求默认展开。
+`Message` 增加可选 `reasoning_content`，并参与严格序列化、会话恢复和上下文裁剪。DeepSeek thinking 默认开启但配置可关闭；一旦 thinking 与工具调用同时使用，assistant 的 `reasoning_content` 必须随相应工具调用历史回传。TUI 和 plain CLI 不展示原始 reasoning，只显示固定中文分析状态。
 
 重试规则：尚未收到有效文本、reasoning 或工具参数前可以执行既有有限重试；产生有效增量后发生网络错误时不得静默重试。若 SDK 迭代正常结束但缺少协议要求的 finish，当前草稿和工具参数均未提交或执行，Controller 可以清除实时草稿并只重试同一模型轮次一次；第二次仍不完整则停止并提示用户。其他中断草稿标为失败，不写入模型历史，由用户明确重试。
 
@@ -154,13 +154,14 @@ Plan 模式流程：
 
 交互式终端且安装 TUI 依赖时，`coding-agent` 默认进入 Textual TUI；`--plain` 强制普通 CLI，非 TTY 或管道环境自动使用 plain，`--tui` 在条件不满足时给出明确错误。
 
-TUI 采用主时间线、可切换侧栏、底部输入和模态交互：
+TUI 采用居中单栏时间线和底部交互 Surface：
 
-- 顶部显示项目、会话、模型、权限模式、任务状态和上下文占用。
-- 主区域显示用户/assistant 消息和可折叠工具时间线。
-- 侧栏在 Plan、Context 和 Session 信息间切换；窄终端自动隐藏为弹层。
-- 权限、计划和 `ask_user` 使用简洁模态窗口。
-- Agent 运行时可滚动和查看状态，但普通输入不可提交；任意 steering 留到后续。
+- 顶部只显示项目和会话标题；模型、权限模式、上下文占用与快捷键位于 Composer 底注。
+- 主区域显示用户/assistant 消息；历史与流式草稿独立更新，普通工具按模型轮次分组并默认折叠。
+- Plan、Context、Session、命令建议和 `/help` 在 Composer 下方按需展开，不维护常驻侧栏。
+- 权限、计划审批和 `ask_user` 使用简洁的底部内联面板，并保留原 Composer 草稿。
+- Enter 提交，Ctrl+Enter 换行；Agent 运行时仍可编辑草稿，但 Enter 不排队或 steering。
+- 时间线在用户位于底部时自动跟随；用户上滚后停止跟随并显示新内容提示。
 
 `Ctrl+C` 在任务运行时设置 `CancellationToken`，不直接退出程序。Controller 在模型、工具和循环边界检查取消；流式 Provider 尽力关闭连接，半成品消息不提交。Shell 使用独立进程组，先正常终止再在宽限期后强制结束；已经产生的外部副作用不宣称可撤销。
 
@@ -168,7 +169,7 @@ TUI 采用主时间线、可切换侧栏、底部输入和模态交互：
 
 `/context` 和 Context 面板必须区分请求前的字符估算与 API 返回的实际 usage，显示系统约束、当前任务、历史摘要、工具 Schema、计划、裁剪数量和上下文耗尽状态。迭代二不要求精确 tokenizer。
 
-原始事件日志不因压缩删除。底层预留 `ContextCheckpoint`，模型上下文可以使用自包含摘要加后续消息；`/compact` 仅为核心完成后的可选增强，自动压缩和长期记忆属于后续迭代。
+原始事件日志不因压缩删除。迭代二验收时只预留 `ContextCheckpoint`；迭代二完成后的长任务增强已经实现 `/compact`、`ActiveTaskCheckpoint` 和自动混合压缩，长期项目记忆仍不在当前范围。
 
 ## 10. 测试与验收
 
@@ -184,7 +185,7 @@ TUI 采用主时间线、可切换侧栏、底部输入和模态交互：
 
 后续 TUI 方向：运行中 steering、后台任务、会话 fork、完整 undo/redo、命令面板、搜索与标签、每会话 Git worktree、工具执行树、主题、无障碍和通知。
 
-后续模型方向：thinking 默认启用及评测、自动压缩、精确 tokenizer、Provider fallback、模型切换、长期项目记忆、Hooks、Skills、MCP、Subagent、并行工具调度及更复杂的反思和验证策略。
+后续模型方向：thinking 质量评测、精确 tokenizer、Provider fallback、模型切换、长期项目记忆、Hooks、Skills、MCP、Subagent、并行工具调度及更复杂的反思和验证策略。
 
 ## 12. 验证与维护
 

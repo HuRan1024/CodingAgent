@@ -1,17 +1,23 @@
 from __future__ import annotations
 
+import json
 from uuid import uuid4
 
 from coding_agent.interaction.types import InteractionKind, InteractionRequest
 from coding_agent.models.streaming import reasoning_delta, text_delta
+from coding_agent.models.types import Message, MessageRole, ToolCall
 from coding_agent.observability.events import AgentEvent, EventKind
+from coding_agent.session import SessionState
+from coding_agent.tools.base import ToolResult
 from coding_agent.ui.tui.view_model import (
     TimelineKind,
+    ToolActivityGroup,
     WorkbenchState,
     append_user_message,
     reduce_event,
     toggle_tool,
     with_interaction,
+    workbench_from_session,
 )
 
 
@@ -55,19 +61,47 @@ def test_stream_drafts_become_one_final_assistant_timeline_item() -> None:
     assert state.timeline[1].reasoning == "Inspect "
 
 
-def test_tool_timeline_updates_in_place_and_expands_only_on_request() -> None:
+def test_adjacent_tools_group_by_model_round_and_control_tools_stay_hidden() -> None:
     state = reduce_event(
         WorkbenchState(),
+        _event(EventKind.MODEL_CALL_COMPLETED, {"finish_reason": "tool_calls"}),
+    )
+    state = reduce_event(
+        state,
         _event(
             EventKind.TOOL_CALL_STARTED,
-            {"call_id": "call-1", "tool_name": "write_file"},
+            {
+                "call_id": "call-1",
+                "tool_name": "read_file",
+                "summary": "读取 src/app.py",
+            },
+        ),
+    )
+    state = reduce_event(
+        state,
+        _event(
+            EventKind.TOOL_CALL_STARTED,
+            {
+                "call_id": "call-2",
+                "tool_name": "search_text",
+                "summary": "在 src 中搜索",
+            },
+        ),
+    )
+    state = reduce_event(
+        state,
+        _event(
+            EventKind.TOOL_CALL_STARTED,
+            {"call_id": "plan-1", "tool_name": "update_plan", "summary": "更新计划"},
         ),
     )
 
     assert len(state.timeline) == 1
-    assert state.timeline[0].kind is TimelineKind.TOOL
-    assert state.timeline[0].status == "running"
-    assert state.timeline[0].expanded is False
+    group = state.timeline[0]
+    assert isinstance(group, ToolActivityGroup)
+    assert [item.summary for item in group.items] == ["读取 src/app.py", "在 src 中搜索"]
+    assert group.status == "running"
+    assert group.expanded is False
 
     state = reduce_event(
         state,
@@ -75,20 +109,103 @@ def test_tool_timeline_updates_in_place_and_expands_only_on_request() -> None:
             EventKind.TOOL_CALL_COMPLETED,
             {
                 "call_id": "call-1",
-                "tool_name": "write_file",
+                "tool_name": "read_file",
                 "success": True,
                 "error": None,
                 "metadata": {"duration_ms": 12},
+                "result": {
+                    "data": {"content": "not displayed"},
+                    "metadata": {"duration_ms": 12},
+                },
             },
         ),
     )
     assert len(state.timeline) == 1
-    assert state.timeline[0].status == "succeeded"
-    assert "12" in state.timeline[0].details
+    group = state.timeline[0]
+    assert isinstance(group, ToolActivityGroup)
+    assert group.items[0].status == "succeeded"
+    assert "12ms" in group.items[0].details
+    assert "not displayed" not in group.items[0].details
 
     toggled = toggle_tool(state, "call-1")
-    assert toggled.timeline[0].expanded is True
+    toggled_group = toggled.timeline[0]
+    assert isinstance(toggled_group, ToolActivityGroup)
+    assert toggled_group.expanded is True
+    assert isinstance(state.timeline[0], ToolActivityGroup)
     assert state.timeline[0].expanded is False
+
+    state = reduce_event(
+        state,
+        _event(EventKind.MODEL_CALL_COMPLETED, {"finish_reason": "tool_calls"}),
+    )
+    state = reduce_event(
+        state,
+        _event(
+            EventKind.TOOL_CALL_STARTED,
+            {"call_id": "call-3", "tool_name": "run_command", "summary": "运行命令"},
+        ),
+    )
+    assert len(state.timeline) == 2
+    assert isinstance(state.timeline[-1], ToolActivityGroup)
+
+
+def test_workbench_from_session_restores_messages_and_compact_tool_activity(tmp_path) -> None:
+    session = SessionState.new(tmp_path)
+    session.messages.extend(
+        [
+            Message(role=MessageRole.USER, content="检查项目"),
+            Message(
+                role=MessageRole.ASSISTANT,
+                content=None,
+                tool_calls=[
+                    ToolCall(
+                        id="read-1",
+                        name="read_file",
+                        arguments={"path": "src/app.py"},
+                    ),
+                    ToolCall(id="plan-1", name="update_plan", arguments={"items": []}),
+                ],
+            ),
+            Message(
+                role=MessageRole.TOOL,
+                tool_call_id="read-1",
+                content=json.dumps(
+                    ToolResult(
+                        call_id="read-1",
+                        tool_name="read_file",
+                        success=True,
+                        data={"content": "hidden file contents"},
+                        metadata={"duration_ms": 8},
+                    ).to_dict()
+                ),
+            ),
+            Message(
+                role=MessageRole.TOOL,
+                tool_call_id="plan-1",
+                content=json.dumps(
+                    ToolResult(
+                        call_id="plan-1",
+                        tool_name="update_plan",
+                        success=True,
+                        data={"items": []},
+                    ).to_dict()
+                ),
+            ),
+            Message(role=MessageRole.ASSISTANT, content="# 已完成"),
+        ]
+    )
+
+    state = workbench_from_session(session)
+
+    assert len(state.timeline) == 3
+    assert state.timeline[0].kind is TimelineKind.USER
+    assert isinstance(state.timeline[1], ToolActivityGroup)
+    assert len(state.timeline[1].items) == 1
+    assert state.timeline[1].items[0].summary == "读取 src/app.py"
+    assert state.timeline[1].items[0].status == "succeeded"
+    assert "hidden file contents" not in state.timeline[1].items[0].details
+    assert state.timeline[2].kind is TimelineKind.ASSISTANT
+    assert state.timeline[2].body == "# 已完成"
 
 
 def test_plan_context_interaction_and_task_status_reduce_independently() -> None:
@@ -159,7 +276,7 @@ def test_model_failure_discards_partial_draft_and_adds_sanitized_error() -> None
     assert state.draft_text == ""
     assert state.draft_reasoning == ""
     assert state.timeline[-1].kind is TimelineKind.ERROR
-    assert state.timeline[-1].body == "Model request failed (connection_error)."
+    assert state.timeline[-1].body == "模型请求失败（connection_error）。"
     assert "partial secret" not in state.timeline[-1].body
 
 

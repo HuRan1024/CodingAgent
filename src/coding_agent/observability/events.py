@@ -31,6 +31,10 @@ _CREDENTIAL_KEYS = {
 class EventKind(StrEnum):
     TASK_STARTED = "task_started"
     CONTEXT_BUILT = "context_built"
+    CONTEXT_COMPACTION_STARTED = "context_compaction_started"
+    CONTEXT_COMPACTED = "context_compacted"
+    EXECUTION_CYCLE_STARTED = "execution_cycle_started"
+    SAFETY_RECOVERY_STARTED = "safety_recovery_started"
     STATE_TRANSITION = "state_transition"
     MODEL_CALL_STARTED = "model_call_started"
     MODEL_STREAM_EVENT = "model_stream_event"

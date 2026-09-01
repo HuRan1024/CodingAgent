@@ -124,6 +124,28 @@ class InteractionBroker:
             )
         )
 
+    def discard_orphaned_pending(self) -> InteractionDecision:
+        """Persist cancellation for a recovered request that has no waiting worker."""
+
+        with self._condition:
+            if self._pending is None:
+                raise ValueError("there is no pending interaction request")
+            if self._waiting:
+                raise InteractionBusyError("a worker is waiting for the pending interaction")
+            decision = InteractionDecision(
+                request_id=self._pending.request_id,
+                choice="cancel",
+            )
+            kind = (
+                SessionEventKind.PERMISSION_DECISION
+                if self._pending.kind is InteractionKind.PERMISSION
+                else SessionEventKind.INTERACTION_DECISION
+            )
+            self._append(kind, {"decision": decision.to_dict()})
+            self._pending = None
+            self._decision = None
+            return InteractionDecision.from_dict(decision.to_dict())
+
     def _append(self, kind: SessionEventKind, data: dict) -> None:
         event = SessionEvent(
             sequence=self._journal.next_sequence,
@@ -139,13 +161,13 @@ def _validate_choice(
 ) -> None:
     if decision.choice == "cancel":
         return
-    if request.options:
-        if decision.choice not in request.options:
-            raise ValueError("decision choice is not offered by pending request")
-        return
     if request.kind is InteractionKind.ASK_USER and decision.choice == "respond":
         if decision.response is None:
             raise ValueError("free-form interaction response must not be empty")
+        return
+    if request.options:
+        if decision.choice not in request.options:
+            raise ValueError("decision choice is not offered by pending request")
         return
     raise ValueError("decision choice is not valid for pending request")
 

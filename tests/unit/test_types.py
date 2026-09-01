@@ -13,7 +13,7 @@ from coding_agent.models.types import (
     ToolCall,
     UsageInfo,
 )
-from coding_agent.session import SessionState, TaskSummary
+from coding_agent.session import ActiveTaskCheckpoint, SessionState, TaskSummary
 from coding_agent.tools.base import ToolError, ToolResult
 
 
@@ -92,6 +92,54 @@ def test_session_round_trip_preserves_active_task_boundary() -> None:
     restored = SessionState.from_dict(state.to_dict())
 
     assert restored.active_task_start_index == 1
+
+
+def test_active_task_checkpoint_round_trip_preserves_authoritative_and_semantic_fields() -> None:
+    checkpoint = ActiveTaskCheckpoint(
+        original_request="创建 2048 网页游戏",
+        phase=AgentPhase.EXECUTING,
+        plan=[
+            PlanItem(
+                id="step-1",
+                description="实现游戏逻辑",
+                status=PlanStatus.IN_PROGRESS,
+                verification="运行浏览器测试",
+            )
+        ],
+        plan_signature="sha256:approved",
+        execution_cycle=2,
+        cycle_iteration=17,
+        cumulative_iterations=77,
+        compacted_through_message_index=42,
+        compaction_count=1,
+        files_changed=["index.html"],
+        verification_commands=["pytest -q"],
+        verification_results=["3 passed"],
+        recent_errors=["首次测试失败"],
+        completed_tool_call_ids=["call-1"],
+        authoritative_facts=["index.html 已由 write_file 成功写入"],
+        design_decisions=["使用原生 HTML/CSS/JavaScript"],
+        pending_items=["补充胜负判断"],
+        next_action="实现键盘控制",
+    )
+
+    restored = ActiveTaskCheckpoint.from_dict(checkpoint.to_dict())
+
+    assert restored == checkpoint
+    assert restored.plan[0].status is PlanStatus.IN_PROGRESS
+
+
+def test_session_loads_legacy_payload_without_active_checkpoint_fields() -> None:
+    payload = SessionState.new("/tmp/project").to_dict()
+    payload.pop("active_checkpoint")
+    payload.pop("execution_cycle")
+    payload.pop("cumulative_iteration_count")
+
+    restored = SessionState.from_dict(payload)
+
+    assert restored.active_checkpoint is None
+    assert restored.execution_cycle == 1
+    assert restored.cumulative_iteration_count == 0
 
 
 @pytest.mark.parametrize("value", [-1, 2, 1.5, "1"])

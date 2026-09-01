@@ -6,7 +6,7 @@ import pytest
 
 import coding_agent.persistence.store as store_module
 from coding_agent.interaction.types import InteractionKind, InteractionRequest
-from coding_agent.models.types import Message, MessageRole, PlanItem, PlanStatus
+from coding_agent.models.types import AgentPhase, Message, MessageRole, PlanItem, PlanStatus
 from coding_agent.persistence.journal import SessionEventKind
 from coding_agent.persistence.store import (
     SessionRecoveryStatus,
@@ -14,6 +14,7 @@ from coding_agent.persistence.store import (
     SnapshotWriteError,
 )
 from coding_agent.persistence.types import SessionProjectMismatch
+from coding_agent.session import ActiveTaskCheckpoint
 
 
 def _store(tmp_path: Path, name: str = "project") -> SessionStore:
@@ -123,6 +124,67 @@ def test_store_replays_pending_interaction_without_calling_external_code(
 
     assert restored.pending_interaction == request
     assert restored.last_sequence == 1
+
+
+def test_store_replays_latest_active_context_checkpoint(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    created = store.create()
+    checkpoint = ActiveTaskCheckpoint(
+        original_request="创建 2048 网页游戏",
+        phase=AgentPhase.EXECUTING,
+        execution_cycle=3,
+        cycle_iteration=4,
+        cumulative_iterations=124,
+        compacted_through_message_index=12,
+        compaction_count=2,
+        next_action="验证移动和合并逻辑",
+    )
+    store.append_event(
+        created.state.session_id,
+        SessionEventKind.CONTEXT_CHECKPOINT,
+        {"checkpoint": checkpoint.to_dict()},
+    )
+
+    restored = store.resume(created.state.session_id)
+
+    assert restored.state.active_checkpoint == checkpoint
+    assert restored.state.execution_cycle == 3
+    assert restored.state.cumulative_iteration_count == 124
+
+
+def test_resumable_termination_keeps_interrupted_task_during_journal_replay(
+    tmp_path: Path,
+) -> None:
+    store = _store(tmp_path)
+    created = store.create()
+    store.append_event(
+        created.state.session_id,
+        SessionEventKind.USER_MESSAGE,
+        {"message": Message(role=MessageRole.USER, content="完成长任务").to_dict()},
+    )
+    checkpoint = ActiveTaskCheckpoint(
+        original_request="完成长任务",
+        phase=AgentPhase.EXECUTING,
+        compacted_through_message_index=1,
+        compaction_count=1,
+        next_action="继续实现",
+    )
+    store.append_event(
+        created.state.session_id,
+        SessionEventKind.CONTEXT_CHECKPOINT,
+        {"checkpoint": checkpoint.to_dict()},
+    )
+    store.append_event(
+        created.state.session_id,
+        SessionEventKind.TASK_TERMINATED,
+        {"reason": "model_failure", "resumable": True},
+    )
+
+    restored = store.resume(created.state.session_id)
+
+    assert restored.status is SessionRecoveryStatus.INTERRUPTED
+    assert restored.state.active_task_start_index == 0
+    assert restored.state.active_checkpoint == checkpoint
 
 
 def test_snapshot_replace_failure_preserves_previous_snapshot(

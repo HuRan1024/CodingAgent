@@ -30,7 +30,7 @@ from coding_agent.persistence.types import (
     WorkspaceBinding,
     require_session_project,
 )
-from coding_agent.session import SessionState
+from coding_agent.session import ActiveTaskCheckpoint, SessionState
 from coding_agent.tools.base import ToolResult
 
 _TITLE_LIMIT = 80
@@ -406,8 +406,16 @@ def _replay_event(
             pending = None
     elif event.kind is SessionEventKind.CONTEXT_BOUNDARY:
         state.clear_context()
+    elif event.kind is SessionEventKind.CONTEXT_CHECKPOINT:
+        checkpoint = ActiveTaskCheckpoint.from_dict(event.data["checkpoint"])
+        state.active_checkpoint = checkpoint
+        state.execution_cycle = checkpoint.execution_cycle
+        state.iteration_count = checkpoint.cycle_iteration
+        state.cumulative_iteration_count = checkpoint.cumulative_iterations
     elif event.kind is SessionEventKind.TASK_TERMINATED:
-        state.active_task_start_index = None
+        if event.data.get("resumable") is not True:
+            state.active_task_start_index = None
+            state.active_checkpoint = None
     return pending
 
 

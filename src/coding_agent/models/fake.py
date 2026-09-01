@@ -13,6 +13,7 @@ from coding_agent.models.base import (
     ToolSchema,
     collect_response,
 )
+from coding_agent.models.capabilities import ModelCapabilities
 from coding_agent.models.streaming import (
     ModelStreamEvent,
     finish_event,
@@ -33,9 +34,20 @@ class FakeModelProvider:
     def __init__(
         self,
         responses: Iterable[ModelResponse | Iterable[ModelStreamEvent]],
+        *,
+        capabilities: ModelCapabilities | None = None,
     ) -> None:
         self._responses = deque(_normalize_response(response) for response in responses)
         self.requests: list[ModelRequest] = []
+        self._capabilities = capabilities or ModelCapabilities(
+            context_window_tokens=65_536,
+            max_output_tokens=8_192,
+            source="fake_default",
+        )
+
+    @property
+    def capabilities(self) -> ModelCapabilities:
+        return self._capabilities
 
     @property
     def remaining_responses(self) -> int:

@@ -157,6 +157,11 @@ def test_update_plan_schema_explains_status_transitions_to_the_model() -> None:
     )
     assert "completed item may stay completed or reopen as in_progress" in description.lower()
     assert "New items may start as pending, in_progress, or blocked" in status_description
+    assert "copy every id, description, and verification exactly" in description
+    verification_description = schema["function"]["parameters"]["properties"]["items"]["items"][
+        "properties"
+    ]["verification"]["description"]
+    assert "Do not replace it with observed results" in verification_description
 
 
 def test_update_plan_tool_returns_structured_error_for_invalid_transition(tmp_path):
@@ -253,7 +258,7 @@ def test_submit_plan_approves_only_the_current_structure_version(tmp_path):
     assert result.data == {"approved": True, "version": 1, "feedback": None}
     assert manager.approved_version == 1
     request_event = broker.journal.read_valid()[0]
-    assert request_event.data["request"]["body"].startswith("Plan version: 1\n")
+    assert request_event.data["request"]["body"].startswith("计划版本：1\n")
 
 
 def test_submit_plan_returns_modification_feedback_without_approval(tmp_path):
@@ -581,6 +586,17 @@ def test_policy_stops_at_total_timeout_without_sleeping(tmp_path):
     decision = policy.evaluate(SessionState.new(tmp_path), iterations=1)
 
     assert decision.reason is TerminationReason.TOTAL_TIMEOUT
+
+
+def test_policy_has_no_total_timeout_by_default(tmp_path):
+    now = [100.0]
+    policy = TerminationPolicy(clock=lambda: now[0])
+    policy.reset()
+    now[0] = 100_000.0
+
+    decision = policy.evaluate(SessionState.new(tmp_path), iterations=1)
+
+    assert decision.should_stop is False
 
 
 def test_policy_stops_after_consecutive_tool_errors(tmp_path):

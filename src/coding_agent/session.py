@@ -87,6 +87,136 @@ class TaskSummary:
 
 
 @dataclass(slots=True)
+class ActiveTaskCheckpoint:
+    original_request: str
+    phase: AgentPhase
+    plan: list[PlanItem] = field(default_factory=list)
+    plan_signature: str | None = None
+    execution_cycle: int = 1
+    cycle_iteration: int = 0
+    cumulative_iterations: int = 0
+    compacted_through_message_index: int = 0
+    compaction_count: int = 0
+    files_changed: list[str] = field(default_factory=list)
+    verification_commands: list[str] = field(default_factory=list)
+    verification_results: list[str] = field(default_factory=list)
+    recent_errors: list[str] = field(default_factory=list)
+    completed_tool_call_ids: list[str] = field(default_factory=list)
+    authoritative_facts: list[str] = field(default_factory=list)
+    design_decisions: list[str] = field(default_factory=list)
+    pending_items: list[str] = field(default_factory=list)
+    next_action: str | None = None
+
+    def __post_init__(self) -> None:
+        self.original_request = _require_nonempty_string(
+            self.original_request, "ActiveTaskCheckpoint.original_request"
+        )
+        self.phase = _coerce_enum(self.phase, AgentPhase, "ActiveTaskCheckpoint.phase")
+        if not isinstance(self.plan, list) or any(
+            not isinstance(item, PlanItem) for item in self.plan
+        ):
+            raise TypeError("ActiveTaskCheckpoint.plan must contain PlanItem values")
+        self.plan = [PlanItem.from_dict(item.to_dict()) for item in self.plan]
+        self.plan_signature = _optional_nonempty_string(
+            self.plan_signature, "ActiveTaskCheckpoint.plan_signature"
+        )
+        self.execution_cycle = _require_positive_int(
+            self.execution_cycle, "ActiveTaskCheckpoint.execution_cycle"
+        )
+        for name in (
+            "cycle_iteration",
+            "cumulative_iterations",
+            "compacted_through_message_index",
+            "compaction_count",
+        ):
+            setattr(self, name, _require_nonnegative_int(getattr(self, name), name))
+        for name in (
+            "files_changed",
+            "verification_commands",
+            "verification_results",
+            "recent_errors",
+            "completed_tool_call_ids",
+            "authoritative_facts",
+            "design_decisions",
+            "pending_items",
+        ):
+            setattr(self, name, _require_string_list(getattr(self, name), name))
+        self.next_action = _optional_nonempty_string(
+            self.next_action, "ActiveTaskCheckpoint.next_action"
+        )
+
+    def to_dict(self) -> dict[str, JsonValue]:
+        return {
+            "original_request": self.original_request,
+            "phase": self.phase.value,
+            "plan": [item.to_dict() for item in self.plan],
+            "plan_signature": self.plan_signature,
+            "execution_cycle": self.execution_cycle,
+            "cycle_iteration": self.cycle_iteration,
+            "cumulative_iterations": self.cumulative_iterations,
+            "compacted_through_message_index": self.compacted_through_message_index,
+            "compaction_count": self.compaction_count,
+            "files_changed": list(self.files_changed),
+            "verification_commands": list(self.verification_commands),
+            "verification_results": list(self.verification_results),
+            "recent_errors": list(self.recent_errors),
+            "completed_tool_call_ids": list(self.completed_tool_call_ids),
+            "authoritative_facts": list(self.authoritative_facts),
+            "design_decisions": list(self.design_decisions),
+            "pending_items": list(self.pending_items),
+            "next_action": self.next_action,
+        }
+
+    @classmethod
+    def from_dict(cls, value: object) -> ActiveTaskCheckpoint:
+        mapping = _require_mapping(value, "ActiveTaskCheckpoint")
+        keys = {
+            "original_request",
+            "phase",
+            "plan",
+            "plan_signature",
+            "execution_cycle",
+            "cycle_iteration",
+            "cumulative_iterations",
+            "compacted_through_message_index",
+            "compaction_count",
+            "files_changed",
+            "verification_commands",
+            "verification_results",
+            "recent_errors",
+            "completed_tool_call_ids",
+            "authoritative_facts",
+            "design_decisions",
+            "pending_items",
+            "next_action",
+        }
+        _require_exact_keys(mapping, keys, "ActiveTaskCheckpoint")
+        plan = mapping["plan"]
+        if not isinstance(plan, list):
+            raise TypeError("ActiveTaskCheckpoint.plan must be a list")
+        return cls(
+            original_request=mapping["original_request"],
+            phase=mapping["phase"],
+            plan=[PlanItem.from_dict(item) for item in plan],
+            plan_signature=mapping["plan_signature"],
+            execution_cycle=mapping["execution_cycle"],
+            cycle_iteration=mapping["cycle_iteration"],
+            cumulative_iterations=mapping["cumulative_iterations"],
+            compacted_through_message_index=mapping["compacted_through_message_index"],
+            compaction_count=mapping["compaction_count"],
+            files_changed=mapping["files_changed"],
+            verification_commands=mapping["verification_commands"],
+            verification_results=mapping["verification_results"],
+            recent_errors=mapping["recent_errors"],
+            completed_tool_call_ids=mapping["completed_tool_call_ids"],
+            authoritative_facts=mapping["authoritative_facts"],
+            design_decisions=mapping["design_decisions"],
+            pending_items=mapping["pending_items"],
+            next_action=mapping["next_action"],
+        )
+
+
+@dataclass(slots=True)
 class SessionState:
     session_id: str
     workspace_root: str
@@ -98,6 +228,9 @@ class SessionState:
     consecutive_error_count: int = 0
     context_statistics: dict[str, JsonValue] = field(default_factory=dict)
     active_task_start_index: int | None = None
+    active_checkpoint: ActiveTaskCheckpoint | None = None
+    execution_cycle: int = 1
+    cumulative_iteration_count: int = 0
 
     def __post_init__(self) -> None:
         self.session_id = _require_nonempty_string(self.session_id, "SessionState.session_id")
@@ -138,6 +271,16 @@ class SessionState:
                 raise TypeError("SessionState.active_task_start_index must be an integer or None")
             if not 0 <= self.active_task_start_index <= len(self.messages):
                 raise ValueError("SessionState.active_task_start_index must refer to messages")
+        if self.active_checkpoint is not None and not isinstance(
+            self.active_checkpoint, ActiveTaskCheckpoint
+        ):
+            raise TypeError("SessionState.active_checkpoint must be ActiveTaskCheckpoint or None")
+        self.execution_cycle = _require_positive_int(
+            self.execution_cycle, "SessionState.execution_cycle"
+        )
+        self.cumulative_iteration_count = _require_nonnegative_int(
+            self.cumulative_iteration_count, "SessionState.cumulative_iteration_count"
+        )
 
     @classmethod
     def new(
@@ -167,6 +310,9 @@ class SessionState:
         self.consecutive_error_count = 0
         self.context_statistics.clear()
         self.active_task_start_index = None
+        self.active_checkpoint = None
+        self.execution_cycle = 1
+        self.cumulative_iteration_count = 0
 
     def to_dict(self) -> dict[str, JsonValue]:
         return {
@@ -180,13 +326,22 @@ class SessionState:
             "consecutive_error_count": self.consecutive_error_count,
             "context_statistics": _clone_json_value(self.context_statistics),
             "active_task_start_index": self.active_task_start_index,
+            "active_checkpoint": (
+                None if self.active_checkpoint is None else self.active_checkpoint.to_dict()
+            ),
+            "execution_cycle": self.execution_cycle,
+            "cumulative_iteration_count": self.cumulative_iteration_count,
         }
 
     @classmethod
     def from_dict(cls, value: object) -> SessionState:
         mapping = _require_mapping(value, "SessionState")
+        normalized = dict(mapping)
+        normalized.setdefault("active_checkpoint", None)
+        normalized.setdefault("execution_cycle", 1)
+        normalized.setdefault("cumulative_iteration_count", 0)
         _require_exact_keys(
-            mapping,
+            normalized,
             {
                 "session_id",
                 "workspace_root",
@@ -198,14 +353,17 @@ class SessionState:
                 "consecutive_error_count",
                 "context_statistics",
                 "active_task_start_index",
+                "active_checkpoint",
+                "execution_cycle",
+                "cumulative_iteration_count",
             },
             "SessionState",
         )
 
-        messages = mapping["messages"]
-        task_summaries = mapping["task_summaries"]
-        current_plan = mapping["current_plan"]
-        context_statistics = mapping["context_statistics"]
+        messages = normalized["messages"]
+        task_summaries = normalized["task_summaries"]
+        current_plan = normalized["current_plan"]
+        context_statistics = normalized["context_statistics"]
         if not isinstance(messages, list):
             raise TypeError("SessionState.messages must be a list")
         if not isinstance(task_summaries, list):
@@ -216,14 +374,35 @@ class SessionState:
             raise TypeError("SessionState.context_statistics must be a dictionary")
 
         return cls(
-            session_id=mapping["session_id"],
-            workspace_root=mapping["workspace_root"],
+            session_id=normalized["session_id"],
+            workspace_root=normalized["workspace_root"],
             messages=[Message.from_dict(message) for message in messages],
             task_summaries=[TaskSummary.from_dict(summary) for summary in task_summaries],
             current_plan=[PlanItem.from_dict(item) for item in current_plan],
-            phase=mapping["phase"],
-            iteration_count=mapping["iteration_count"],
-            consecutive_error_count=mapping["consecutive_error_count"],
+            phase=normalized["phase"],
+            iteration_count=normalized["iteration_count"],
+            consecutive_error_count=normalized["consecutive_error_count"],
             context_statistics=context_statistics,
-            active_task_start_index=mapping["active_task_start_index"],
+            active_task_start_index=normalized["active_task_start_index"],
+            active_checkpoint=(
+                None
+                if normalized["active_checkpoint"] is None
+                else ActiveTaskCheckpoint.from_dict(normalized["active_checkpoint"])
+            ),
+            execution_cycle=normalized["execution_cycle"],
+            cumulative_iteration_count=normalized["cumulative_iteration_count"],
         )
+
+
+def _require_positive_int(value: object, name: str) -> int:
+    if type(value) is not int:
+        raise TypeError(f"{name} must be an integer")
+    if value < 1:
+        raise ValueError(f"{name} must be positive")
+    return value
+
+
+def _optional_nonempty_string(value: object, name: str) -> str | None:
+    if value is None:
+        return None
+    return _require_nonempty_string(value, name)

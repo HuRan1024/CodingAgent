@@ -6,12 +6,12 @@
 - 用途：为用户和新的 AI 会话提供唯一、最新的实施状态与交接信息
 - 适用范围：当前分支、已完成工作、验证记录、风险和下一步
 - 当前状态：活动文档
-- 最后更新时间：2026-08-31
+- 最后更新时间：2026-09-01
 - 权威内容：实际进度；计划安排以 `docs/ROADMAP.md` 为准
 
 ## 当前里程碑
 
-迭代一 Task 1 至 Task 8 和迭代二 Task 9 至 Task 15 已完成实现并纳入本地提交。Task 15 的全面离线门禁已通过。提交后针对真实 DeepSeek `Model error` 的 P0 诊断确认：SDK 会合法产生只包含空白字符的文本、reasoning 或工具参数增量，核心事件类型错误地用 `strip()` 将其判为空；同时模型可见的 `update_plan` 契约没有完整说明严格状态迁移。两项最小修复已通过单元回归、13 轮真实生产 Agent 闭环和正式 plain CLI E2E；当前修复尚未提交。其余两个迁移后 Agent E2E 尚未复跑，干净环境安装复核、人工 TUI、视频、最终 `README.txt` 和 ZIP 仍属于后续最终交付阶段。
+迭代一 Task 1 至 Task 8 和迭代二 Task 9 至 Task 15 已完成实现并纳入本地提交。Task 15 的全面离线门禁已通过。提交后针对真实 DeepSeek `Model error` 的 P0 诊断确认：SDK 会合法产生只包含空白字符的文本、reasoning 或工具参数增量，核心事件类型错误地用 `strip()` 将其判为空；同时模型可见的 `update_plan` 契约没有完整说明严格状态迁移。两项最小修复已通过单元回归、13 轮真实生产 Agent 闭环和正式 plain CLI E2E。此后 Textual TUI 已在未改变 Agent 循环、权限和持久化 Schema 的前提下完成居中单栏重构；当前这些修改均尚未提交。其余两个迁移后 Agent E2E 尚未复跑，干净环境安装复核、真实 Linux 终端 TUI、视频、最终 `README.txt` 和 ZIP 仍属于后续最终交付阶段。
 
 ## 当前仓库状态
 
@@ -25,7 +25,7 @@
 - Python 3.11 及以上、CLI、Linux-first；
 - 默认 DeepSeek API，通过 Provider 接口隔离厂商协议；
 - DeepSeek 默认 Base URL 为 `https://api.deepseek.com`，默认模型为 `deepseek-v4-flash`，均可通过环境变量覆盖；
-- 迭代二将完整支持 `reasoning_content` 的流式、序列化和工具调用回传，但 thinking 默认关闭，真实契约测试仍需单独授权；
+- 已完整支持 `reasoning_content` 的流式、序列化、上下文管理和工具调用回传；thinking 自 2026-09-02 起默认开启，可通过环境变量显式关闭，真实契约复跑仍需单独授权；
 - 分层单 Agent 状态机；
 - 通用“规划、执行、验证”工作流；
 - 工程可靠性是核心能力；
@@ -88,7 +88,7 @@
 - Task 9 已定义 `PermissionMode`、`PermissionDecision`、`InteractionRequest`、`InteractionDecision` 和不依赖 CLI/Textual 的 `InteractionPort`；项目恢复边界可通过 `require_session_project()` 拒绝跨项目会话绑定。
 - Task 10 已把 `ModelProvider` 切换为接收 `CancellationToken` 的 stream-first 协议，并提供只消费同一事件流的共享 `collect_response()`；FakeProvider 既接受确定性事件序列，也把旧 `ModelResponse` 转成相同流式路径。
 - Task 10 已实现严格 `ModelStreamAssembler`：分离聚合文本、reasoning 和交错多工具参数，只在 finish 后解析 JSON 并构造完整响应；重复 finish、finish 后普通事件、工具索引断裂、缺失 start、非法或非对象参数、重复 usage、空流及取消均产生明确且不可重试的内部错误。
-- Task 10 已把 DeepSeek 改为 `stream=True` 和 usage 尾块协议，SDK chunk 立即转换为项目自有事件；支持可配置但默认关闭的 thinking、assistant reasoning 回放、多工具增量、流关闭和重试边界，有效文本/reasoning/工具参数增量出现后不再重试。
+- Task 10 已把 DeepSeek 改为 `stream=True` 和 usage 尾块协议，SDK chunk 立即转换为项目自有事件；支持默认开启、可显式关闭的 thinking、assistant reasoning 回放、多工具增量、流关闭和重试边界，有效文本/reasoning/工具参数增量出现后不再重试。
 - Task 10 已让 Controller 直接聚合 Provider 事件并向 EventSink 发送严格可序列化的 `model_stream_event`；仅在 assembler 成功后追加 assistant 消息，流失败或取消不会保存草稿，取消后 Controller 仍可复用。ConversationManager 现把 reasoning 计入字符预算，并继续把 assistant reasoning、工具调用及对应结果作为同一原子组选择或省略。
 - Task 10 已新增真实 DeepSeek 文本流、thinking/reasoning 回放和流式工具调用契约节点，并把真实 Agent E2E 的记录包装器迁移到 stream-first 协议；这些真实节点仅写入，未在本任务运行。
 - Task 11 已实现 Linux-first 状态路径：默认使用 `${XDG_STATE_HOME:-~/.local/state}/coding-agent`，允许显式状态根覆盖；项目 ID 由规范化绝对工作区路径生成稳定 SHA-256 摘要，并在 `project.json` 保存可读的 `shared` 工作区绑定。
@@ -108,8 +108,15 @@
 - Task 13 已修正权限汇合边界：没有权限门时 `BashTool` 继续返回 `approval_required`；已有权限门时，高风险命令必须先由 gate 评估和持久化，明确批准后不会再被 Shell 的旧兜底策略二次拒绝。
 - Task 14 已声明 `tui` 可选依赖并安装获批的 Textual 8.2.8；`cli.py` 只在实际选择 TUI 后延迟导入界面，新增 `--plain`、`--tui`、TTY 与依赖可用性选择边界。有历史且未显式指定会话时必须显示 New/Resume 选择，不自动附着最近会话；无历史时直接创建新会话。
 - Task 14 已实现不导入 Textual 控件的不可变 `WorkbenchState` reducer，合并文本/reasoning 草稿、以最终 assistant 消息替换草稿、原位更新工具状态、保留工具折叠状态，并归约 Plan、Context、Interaction、错误和终止事件；用户提交消息也先进入同一时间线状态。
-- Task 14 已实现单 worker Textual 工作台：统一深色中性背景、青蓝主色、绿色成功、琥珀等待和红色失败，顶部状态栏、主时间线、Plan/Context/Session 侧栏、底部多行输入和一致快捷键说明共用同一边框、间距和标题层级。工具详情与 reasoning 默认折叠，窄布局隐藏侧栏并通过 F2 构造摘要弹层。
-- Task 14 已实现 SessionPicker、权限审批、Plan 审批和 `ask_user` 模态交互；默认仅显示决策摘要与安全选项，Escape 产生 cancel，权限弹层不访问不存在的响应控件。运行期禁用普通输入但保持查看能力，Ctrl+C 只取消当前 worker；退出 TUI 会非阻塞取消活动 worker 并退订实时事件。
+- Task 14 的 Textual 工作台已重构为最大 100 列的居中单栏：顶部只保留项目与会话，模型、权限、上下文和快捷键下沉到底注；恢复会话会回填消息历史，assistant 正文使用 Markdown，稳定历史与实时草稿独立更新。普通工具按模型轮次分组、默认折叠，只显示脱敏动作、状态、退出码、耗时、截断和短错误。
+- Task 14 已把 Plan、Context、Session、slash 建议、`/help`、权限、Plan 审批和 `ask_user` 统一为 Composer 下方的按需 Surface；Enter 提交、Ctrl+Enter 换行，运行中 Composer 保持可编辑但不排队提交。Plan 默认压缩为完成数和当前步骤；时间线在底部自动跟随，用户上滚后显示新内容提示；SessionPicker 中 New Session 与历史行尺寸一致。
+- TUI 第二轮视觉与交互修正已把用户和助手消息改为左右区分的紧凑卡片并增加 Markdown 列表行距；`ask_user` 的任意模型选项会在底部 Surface 动态生成可点击按钮，同时保留自定义回复，补充输入使用 Enter 提交、Ctrl+Enter 换行。生产系统提示与 `ask_user` 工具说明要求所有面向用户的回复、问题、计划和摘要跟随用户语言，中文任务保持中文。
+- TUI 计划审批将长正文限制在可滚动区域，当前只显示“批准计划”和“拒绝该计划，输入其他要求”两个明确动作；修改输入仅在选择后展开，避免把输入的“批准”当成修改反馈。权限审批另行保留“仅允许本次”“本轮持续允许”和“拒绝”，三项使用紧凑低饱和按钮并保持同屏可见。系统提示把语言规则提升为首要约束，覆盖 assistant 文本及计划、提问、选项、摘要等自然语言工具参数；`submit_plan` 契约要求只认 `approved=true`，拒绝后不得原样重复提交。
+- 中断恢复会在下一任务开始前把未完成区间压缩为“原始请求、后续请求、最后持久化计划和重新核验要求”的摘要，旧 assistant 长文本不再重新进入模型上下文；恢复后无人等待的旧审批会先持久取消，不伪造已消失的模型轮次，也不自动重放工具副作用。
+- TUI 第三轮快速修正改用 Textual anchor 生命周期记录底部跟随，避免控件重组期间瞬时 `is_vertical_scroll_end=false` 误弹“有新内容”；运行中先解析标记为可用的 slash 命令，使 `/plan` 能稳定展开而不被 busy 守卫吞掉。初始空状态、标题和 Composer placeholder 提升为高对比文本，底部 Surface 最大高度改为视口比例，真实长计划审批可持续显示正文及四个中文动作。
+- TUI 第四轮快速修正将 slash 建议改为保留全部匹配项的 Textual `OptionList`，方向键移动高亮时自动滚动，不再只能访问前五至六项。规划提问建议改为带编号、标题和完整说明的纵向卡片，建议区独立滚动，普通选项外只保留“输入其他要求”。时间线动态条目增加稳定根容器，应用入口同时拒绝已经脱离 DOM 的 MouseDown 命中目标，覆盖内部 `Markdown` 子控件在重组后父节点为空的 Textual 8.2.8 崩溃。
+- TUI 与 plain CLI 不再展示模型原始 reasoning，只显示一次固定中文“正在分析任务与下一步操作…”状态，避免内部思考文本突然切换为英文。默认最大模型轮次从 20 提高到 60，本机 `.env` 已同步生效；达到轮次、连续错误或总时限时，TUI 会给出中文暂停原因和“继续”提示，不再静默表现为中断。
+- 恢复上下文现优先预留最多 8,000 字符给压缩任务摘要，始终优先保留原始任务与最近两次摘要，不再因 read/search 完整结果使约 23KB 的摘要整体被预算丢弃。明确输入“继续/接着/continue/resume”时，Controller 会从持久工具结果核验当前计划确已批准且结构未变化；满足条件后恢复执行态和询问权限模式，否则仍安全回到规划审批。
 - Task 14 已让 TUI 与 plain CLI 共用 `SessionStore`、`ApplicationRunner`、`LiveEventBus` 和 `InteractionBroker`，没有把 Textual 控件写入 Controller、Provider、工具、持久化事件或领域状态，也没有实现多会话并发运行、主题编辑器或 Task 15 能力。
 - Task 15 已新增五个确定性离线集成场景：完整 Plan 批准—修改—失败验证—修复—成功验证—完成—恢复闭环、流中断恢复、工具结果持久化歧义、同项目多会话/临时权限隔离，以及简洁 `/plan`、`/context` 输出。
 - Task 15 已增加 `JournalSessionRecorder` 持久化端口，使完整 assistant、plan 和所有 tool result 与用户、交互、权限、工具意图及终止边界一起按连续序号写 journal；实时 LiveEventBus 仍是可容错界面通道，不承担可靠事实。
@@ -120,6 +127,10 @@
 - Task 15 为生产 CLI/TUI 的 `ConversationManager` 注入固定、非持久化的系统工作流约束，明确 Plan 只读探索、`update_plan`、`submit_plan`、审批、执行、验证和 `finish_task` 顺序；系统约束计入上下文预算但不污染 `SessionState`。plain CLI 默认终端把同一响应的文本 delta 连续写在一行，避免逐 token 换行；注入式测试输出保持原接口。
 - P0 真实 API 诊断已用原始 SSE 证明 DeepSeek 会在合法流中把单个空格、换行或制表符作为独立增量；`ModelStreamEvent` 现只拒绝真正的空字符串，完整保留空白文本、reasoning 和工具 JSON 参数片段，其他标识符仍使用去空白后的严格非空校验。
 - P0 同时把 `PlanManager` 的既有严格约束完整暴露给模型：常规路径按 `pending -> in_progress -> completed` 推进、最多一个 `in_progress`、新项可从 pending/in_progress/blocked 开始但不得直接 completed、blocked 必须先恢复为 pending 或 in_progress 才能完成、completed 只能保持或重开为 in_progress，且不得为建立或提交计划创建元计划项；没有放宽核心状态机。
+- 长任务增强已新增严格 `ModelCapabilities` 和 `TokenBudget`：DeepSeek V4 目录默认按 1,048,576 token 上下文、32,768 token 最大输出计算，未知模型保守回退 65,536 token；生产 CLI 把 Provider 能力传给 `ConversationManager`，并允许环境变量覆盖窗口、输出、有效占比和压缩阈值。API `prompt_tokens` 会校准后续估算，兼容测试路径仍保留原字符预算。
+- 默认任务总超时已取消；`CODING_AGENT_TASK_TIMEOUT` 只有显式正数才启用，0 或留空表示不限时。60 个模型轮次现在是滚动执行周期而非任务硬上限：周期边界保存检查点、压缩旧交互并自动续跑，报告和界面使用累计轮次。连续错误或重复动作在动态上下文路径第一次达到阈值会执行一次安全恢复，再次达到才停止；连续两个周期无可靠进展会停止，避免无限空转。
+- `ActiveTaskCheckpoint` 与 `context_checkpoint` journal 事件已保存原始需求、Plan/批准签名、周期计数、修改文件、验证证据、最近错误、已完成调用和受限语义摘要。异常或取消结束不再清除活动任务；journal 回放保留 `resumable=true` 的检查点。用户重新打开会话不会触发 API，TUI 通过“继续中断任务”或“结束该任务”明确决定；继续时排除中断前旧 assistant 正文并恢复证据，输入新任务则结束旧检查点而不重复生成摘要。
+- `/context` 现展示模型窗口、最大输出、有效输入、估算/实际 Token、压缩阈值、压缩次数、执行周期和累计轮次；运行中 `/compact` 会在下一安全边界请求混合压缩。`.env.example` 已记录所有长任务预算参数，系统语言约束继续要求中文任务的回复、计划、问题、选项和摘要保持中文。
 
 ## 尚未完成
 
@@ -127,6 +138,25 @@
 - 迁移后的失败恢复和连续双任务两个真实 Agent E2E 尚未在本次 P0 修复后复跑；现有 13 轮真实 Agent 成功闭环和正式 CLI E2E 已覆盖生产 Provider、计划审批、工具执行与完成路径，但不能替代这两个专门场景。
 
 ## 最近验证
+
+- 长任务增强按定向 TDD 观察到以下 RED：默认 `TerminationPolicy` 仍在 300 秒停止；动态上下文达到周期轮数仍返回 `max_iterations`；模型失败会清空活动任务；输入“继续”会丢弃检查点语义；`TASK_TERMINATED` 不接受 resumable 字段。最小实现后，默认/显式超时、旧硬上限兼容、滚动周期、检查点恢复和 journal 回放关键节点为 `5 passed`、`2 passed`、`1 passed`；TUI 恢复按钮节点为 `1 passed in 5.84s`。
+- `compileall -q src/coding_agent` 已通过。context、store、termination、Agent loop 和 TUI 五个受影响文件首次联合为 `101 passed, 2 failed`，两项失败分别是旧英文 Plan 文案断言和失败任务摘要兼容；修正后第二次为 `102 passed, 1 failed`，剩余问题是取消后直接启动新任务重复摘要，最小修复的三个中断/恢复节点为 `3 passed in 1.22s`。最终模型能力、Provider、上下文、journal/store、终止、runner、Agent loop 和 TUI 共 10 个受影响测试文件为 `158 passed in 23.94s`；受影响 Python 文件 Ruff 为 `All checks passed!`，`compileall` 和 `git diff --check` 退出码为 0。该离线联合回归未调用真实 API；后续真实代表节点见下文，完整全量 pytest 与覆盖率仍未重跑。
+- 安全恢复和无进展保护新增两个定向节点，结果为 `2 passed in 1.34s`；格式化后滚动周期、一次恢复、无进展停止和两类检查点恢复共 5 个关键节点为 `5 passed in 1.41s`。Ruff 最终仍为 `All checks passed!`，4 个核心文件 `ruff format --check` 为 `4 files already formatted`。
+- 已批准计划恢复的真实 DeepSeek 契约首次执行为 `1 failed in 56.99s`：检查点、累计轮次和执行态均已正确恢复，但模型在状态更新时把计划项 `verification` 从验收标准改写为观察结果，严格结构摘要因此撤销批准，随后 `finish_task` 被计划模式拒绝。新增模型可见契约明确状态更新必须原样复制 `id`、`description` 和 `verification`，观察证据只写入 `finish_task.verification`；两个定向契约断言先得到 `2 failed`，最小实现后为 `2 passed in 1.21s`，Ruff 与格式检查通过。同一生产路径真实 API 复跑最终为 `1 passed in 34.97s`，确认压缩检查点恢复、沿用批准、只读核验、状态推进和正式完成完整贯通；该测试联网并产生少量 API 费用，但未修改正式会话或业务工作区。
+- 权限按钮与底栏上下文显示修复的两个 TUI Pilot 首先稳定得到 `2 failed in 17.01s`：三项权限按钮虽然携带中文 label，但固定两行高度被上下边框完全占用，实际 `content_region.height=0`；Token 上下文事件携带 `estimated_tokens=321`，底栏仍只读取旧 `estimated_chars` 并显示 0。权限按钮调整为三行、底栏优先显示 Token 并兼容旧字符统计后，同一节点为 `2 passed in 6.24s`；完整 `tests/integration/test_tui_app.py` 为 `16 passed in 19.42s`，受影响文件 Ruff 和 `compileall` 通过。隔离 Pilot SVG 截图保存在 Codex 可视化临时目录，不进入仓库；本轮未联网、未调用真实 API。
+
+- TUI 单栏重构的纯状态 TDD RED 首先因 `ToolActivityGroup` 与安全摘要接口不存在而在收集阶段失败；实现命令元数据、历史回填、工具分组和 Controller 脱敏摘要后，定向集合为 `10 passed in 1.77s`。
+- Textual Pilot TDD RED 首先因 `BottomSurfaceMode` 不存在而在收集阶段失败；完成单栏、Composer、底部 Surface、内联审批和智能滚动后，`tests/integration/test_tui_app.py` 当前为 10 个离线节点，覆盖 Enter/Ctrl+Enter、slash/Help、运行中草稿、工具组、Plan、审批、滚动和 Session 行尺寸。
+- 使用隔离 SessionStore 和 Fake Controller 生成宽屏时间线、Help、审批及窄屏四种 SVG 截图并完成视觉检查；截图保存在 Codex 可视化临时目录，不进入仓库。真实 Linux 交互终端 TUI 尚未运行。
+- TUI 重构最终离线定向门禁复用既有 WSL Python 3.11 环境：12 个受影响文件 Ruff 为 `All checks passed!`，formatter 为 `12 files already formatted`；纯状态、命令、Controller 事件和 Textual Pilot 合计 `20 passed in 15.72s`，相关 `compileall` 退出码为 0。未运行全量 pytest、覆盖率、真实 API 或正式终端 E2E。
+- TUI 第二轮快速迭代先因 Textual 不接受百分比 `margin` 而在样式解析阶段得到 `10 failed, 18 passed`；改用百分比 `offset-x` 后既有 TUI Pilot 为 `10 passed in 14.69s`。新增实现后回归节点验证 `ask_user` 三项建议可点击且含建议选项时自定义回复仍可用 Enter 提交，结果为 `1 passed in 10.84s`；隔离会话的对话排版与选项面板截图节点为 `1 passed in 9.63s`，截图不进入仓库。最终 6 个受影响 Python 文件 Ruff 为 `All checks passed!`、formatter 为 `6 files already formatted`，TUI、broker 和 context 三个定向文件为 `29 passed in 16.87s`，相关 `compileall` 与 `git diff --check` 退出码均为 0；未调用真实 API。
+- 计划审批与中断恢复修正的 3 个新增定向节点为 `3 passed in 17.44s`；长计划截图节点为 `1 passed in 9.90s`，确认四个中文审批动作均在同屏可见。随后 TUI、计划审批、会话恢复、Agent 上下文、ApplicationRunner、broker 和 context 七个受影响测试文件联合为 `67 passed in 22.04s`；最终 11 个受影响 Python 文件 Ruff 为 `All checks passed!`、formatter 为 `11 files already formatted`，相关 `compileall` 与 `git diff --check` 退出码均为 0。未运行全量 pytest、真实 API 或正式终端 E2E。
+- 本轮两个自动跟随与运行中 `/plan` 定向 Pilot 为 `2 passed in 8.06s`，完整 `tests/integration/test_tui_app.py` 使用既有 WSL Python 3.11 环境为 `13 passed in 17.99s`。三个受影响文件 Ruff 为 `All checks passed!`、formatter 为 `3 files already formatted`，相关 `compileall` 退出码为 0；宿主系统 Python 因未安装可选 Textual 依赖在收集阶段退出，未用于最终结论。
+- 经用户授权，本轮直接使用生产 `AgentConfig`、`DeepSeekProvider`、`AgentController`、`ApplicationRunner` 和 `CodingAgentTui` 在隔离临时工作区调用真实 `deepseek-v4-flash`，没有使用 FakeModel。真实 TUI 调试节点为 `1 passed in 40.55s`：模型以中文生成并提交两步计划，Plan 审批 Surface 持续显示中文正文和批准、修改、拒绝、取消四个按钮，持续监测未在底部出现错误的新内容提示。初始高对比状态和真实 Plan 状态的 SVG/PNG 截图保存在 Codex 可视化临时目录，不进入仓库；该调试未执行写文件或 Shell 命令，但已联网并产生少量 API 费用。
+- 本轮命令自动滚动、纵向长选项和陈旧鼠标命中三个定向 Pilot 最终为 `3 passed in 13.50s`，完整 `tests/integration/test_tui_app.py` 为 `14 passed in 23.07s`。三个受影响文件 Ruff 为 `All checks passed!`、formatter 为 `3 files already formatted`，相关 `compileall` 退出码为 0。隔离截图节点验证选中第九项时命令面板已滚动到 `/context`，长选项标题和说明分行完整显示，自由输入与拒绝栏同屏可见。
+- 经用户授权，本轮再次直接使用生产 `DeepSeekProvider` 和真实 `deepseek-v4-flash`，没有使用 FakeModel；隔离 TUI 节点为 `1 passed in 40.51s`。模型实际调用 `ask_user` 并返回“纯 HTML/CSS/JavaScript”“Vue 3 + Vite”等中文标题和说明，新建议区可滚动、拒绝栏位于视口内，持续监测未出现错误的新内容提示。真实 API SVG/PNG 截图保存在 Codex 可视化临时目录；临时契约测试已删除，调用未读取、修改工作区文件或运行 Shell 工具，但已联网并产生少量 API 费用。
+- 本轮从最近真实会话 journal 确认第一次停止原因为 `max_iterations`（20 轮），随后“请继续”任务因 `consecutive_errors` 停止；对应两条 snapshot 摘要分别约 23KB，合计超过 45,000 字符目标预算而被旧策略整体省略。修复后的配置、上下文、权限面板、智能滚动、失效点击和中文思考提示定向回归为 `30 passed in 17.06s`，受影响文件 Ruff 为 `All checks passed!`，当前有效配置打印确认 `max_iterations=60`。
+- 经用户授权，使用最终代码和真实 `deepseek-v4-flash` 在隔离临时工作区运行“已批准计划 + 超大历史摘要 + 请继续”契约节点，没有使用 FakeModel。第一次最终版本运行结果为 `1 passed in 37.12s`：首轮事件标记 `resumed_approved_plan=true`，模型上下文包含原始中文需求与压缩恢复摘要，直接沿用已批准计划完成只读核验，没有再次弹出 Plan 审批；此前同节点英文内部标题版本也曾为 `1 passed in 61.10s`。两次均联网并产生少量 API 费用，未修改正式会话或业务工作区。
 
 - Task 15 成功闭环 RED：单节点真实执行完成 Agent 修复，但因 TUI reducer 未保存 API usage 得到 `1 failed`；最小修复后同一节点为 `1 passed in 1.58s`。该场景同时发现非零 `run_command` 被界面误标成功，ToolResult 进入事件后可按退出码准确显示。
 - Task 15 持久化歧义 RED：单节点因 `TerminationReason.PERSISTENCE_AMBIGUOUS` 不存在得到 `1 failed`；增加独立终止和立即停止后为 `1 passed in 1.42s`。引入全事实 recorder 后，故障注入一度提前命中 `submit_plan` 的普通结果并正确报告 `persistence_error`；将注入收窄到 `write-1` 后再次通过。
@@ -242,6 +272,8 @@
 - Task 10 Ruff：Windows 解释器仍未安装 Ruff，按约束未安装或升级依赖；仓库现有 WSL `.venv/bin/ruff check` 对 16 个受影响源码与测试文件检查通过，结果为 `All checks passed!`。格式检查首次只报告 2 个本任务文件需要机械格式化，执行现有 Ruff formatter 后复核为 `16 files already formatted`。
 - Task 10 contract 仅收集检查：`python -m pytest tests/contract/test_deepseek_api.py tests/contract/test_live_agent_e2e.py -m contract --collect-only -q` 退出码为 0，结果为 `12 tests collected in 0.15s`；没有执行测试、读取 Key、联网或产生费用。
 - Task 10 差异检查：`git diff --check` 退出码为 0，只输出本机 Git 的 LF 转 CRLF 提示；真实 DeepSeek 流式、thinking、工具调用和真实 Agent E2E 均未运行。
+- 2026 年 9 月 2 日 thinking 默认开启 TDD：配置测试首次为 `12 failed, 16 passed in 2.74s`，失败明确证明 `AgentConfig` 尚无 thinking 字段、环境变量被忽略且非法值未拒绝；最小加入默认开启、八种布尔别名和严格校验后，同一文件为 `28 passed in 0.77s`。Provider 边界测试随后首次为 `2 failed, 1 passed in 2.29s`，证明默认构造和 `from_config()` 的开启配置仍发送 `disabled`；接线后配置与 Provider 定向集合为 `32 passed in 1.06s`。
+- thinking 默认开启最终本地回归：格式化后的配置、Provider、消息类型、上下文管理、流式 assembler、Agent 循环、TUI reducer，以及 CLI/TUI 隐藏原始 reasoning、只显示中文分析状态的联合集合为 `145 passed in 7.60s`；受影响文件 Ruff 规则为 `All checks passed!`，格式检查为 `4 files already formatted`，compileall 退出码为 0。本轮未调用真实 DeepSeek API，默认开启后的真实 reasoning 契约仍需单独授权复跑。
 - Task 11 路径 TDD RED：`python -m pytest tests/unit/test_persistence_paths.py -q` 首次在收集阶段因 `coding_agent.persistence.paths` 不存在而失败；实现 XDG、显式根和稳定项目摘要后为 `10 passed in 0.17s`。
 - Task 11 journal TDD RED：`python -m pytest tests/unit/test_session_journal.py -q` 首次在收集阶段因 `coding_agent.persistence.journal` 不存在而失败；实现严格事件、连续序号、半条尾记录与 fsync 后为 `9 passed in 0.33s`。
 - Task 11 store TDD RED：持久化仓库测试先于实现编写；首轮最小实现运行时 9 项在 Windows 均因完整项目摘要、session UUID 和长临时文件名组合超过常见 MAX_PATH 而失败，实测临时路径长度为 273。保留完整项目摘要，只把临时文件名缩短为随机 12 位后为 `9 passed in 0.94s`。
@@ -271,14 +303,14 @@
 
 ## 尚未运行的较重测试
 
-Task 15 已获批并运行默认全量 pytest、全量覆盖率和 12 个真实 DeepSeek contract/E2E 联合复跑。P0 修复后另行运行了原始协议探针、完整生产 Agent 探针和正式 plain CLI E2E；没有重跑完整 12 节点组、失败恢复 E2E、连续双任务 E2E、全量 pytest 或覆盖率。仍未运行人工 Linux 终端 TUI、真实终端动态 resize，也没有在新建干净环境中复核 README 安装路径。本轮没有安装或升级依赖。
+Task 15 已获批并运行默认全量 pytest、全量覆盖率和 12 个真实 DeepSeek contract/E2E 联合复跑。P0 修复后另行运行了原始协议探针、完整生产 Agent 探针和正式 plain CLI E2E；本轮又运行了真实已批准计划恢复节点。没有重跑完整 contract 组、失败恢复 E2E、连续双任务 E2E、全量 pytest 或覆盖率。仍未运行人工 Linux 终端动态 resize，也没有在新建干净环境中复核 README 安装路径。本轮没有安装或升级依赖。
 
 ## 已知风险
 
 - 开发周期短，必须优先完成可运行闭环；
 - WSL 系统默认 Python 仍为 3.8.10，项目验证必须显式使用 uv 管理的 Python 3.11 或仓库 `.venv`；
 - WSL 中原有 GitLab APT 软件源签名已过期，未来执行 `apt-get update` 会出现警告，但不影响当前 uv 环境；
-- DeepSeek 真实文本流、thinking/reasoning 回放、工具续块、嵌套计划、完成参数和工具结果第二轮回传均已通过；交错多工具的确定性边界、错误响应和重试仍主要由本地替身覆盖。thinking 仍默认关闭，Task 10 没有增加全局配置或 CLI 开关；
+- DeepSeek 真实文本流、thinking/reasoning 回放、工具续块、嵌套计划、完成参数和工具结果第二轮回传均已取得代表证据；交错多工具的确定性边界、错误响应和重试仍主要由本地替身覆盖。thinking 现通过全局配置默认开启，但本次默认切换尚未复跑真实契约；
 - `deepseek-v4-flash` 曾在复杂工具参数流中未返回 finish/usage 就结束；当前把该边界分类为 `incomplete_stream`，丢弃当前实时草稿并只重试同一模型轮次一次。任何重试都发生在新 assistant 和工具调用提交或执行之前，不重放既有工具；服务或网络连续异常仍可能在安全重试耗尽后停止。
 - 原先被误报为 `invalid_response` 的单空格增量已由原始 SSE 定位并修复；修复后的 13 轮 Agent 与正式 CLI 真实验证均未再出现该错误。真实模型输出仍有随机性，专门的失败恢复和连续双任务 E2E 尚未复跑，不能据此宣称所有远端故障已消失。
 - Bash 子进程不是完整沙箱，必须准确说明安全边界；

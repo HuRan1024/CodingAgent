@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
 from coding_agent.cancellation import CancellationToken
+from coding_agent.models.capabilities import ModelCapabilities
 from coding_agent.models.types import JsonValue, Message, ModelResponse
 
 if TYPE_CHECKING:
@@ -45,6 +46,9 @@ class ModelRequest:
 
 
 class ModelProvider(Protocol):
+    @property
+    def capabilities(self) -> ModelCapabilities: ...
+
     def stream(
         self,
         messages: Sequence[Message],

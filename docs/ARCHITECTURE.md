@@ -63,13 +63,13 @@ Textual TUI┘         │                  │                    │
 
 CLI 负责解析工作区和运行参数、读取用户输入、展示事件并处理 `/help`、`/plan`、`/context`、`/status`、`/new`、`/sessions`、`/resume`、`/rename`、`/archive`、`/clear` 和 `/exit`。交互 TTY 且安装 `tui` extra 时默认进入 Textual；`--plain` 或非 TTY 使用行式界面，`--tui` 条件不满足时明确失败。plain 默认终端把同一模型响应的文本增量连续写在一行，并在模型或工具事件边界结束该行，避免逐 token 输出噪声。两个前端只做展示和输入，不包含模型选择、工具分发、权限规则或终止判断。
 
-Textual 主线程维护不可变 `WorkbenchState` 的渲染副本，时间线增量、计划、字符估算和最近 API usage 由严格 `AgentEvent` 归约；reasoning 与工具详情默认折叠。单次只运行一个会话 worker，不提供并发修改工作区。
+Textual 主线程维护不可变 `WorkbenchState` 的渲染副本，时间线增量、计划、字符估算和最近 API usage 由严格 `AgentEvent` 归约。界面使用最大 100 列的居中单栏；历史消息与实时草稿分别更新，恢复会话时从 `SessionState.messages` 回填。普通工具按同一模型轮次分组并默认折叠，只展示脱敏动作摘要、状态和短结果；Plan、Context、Session、命令帮助和等待式交互均在 Composer 下方按需展开，不常驻占用主区。长计划审批正文限制在可滚动区域，批准、修改、拒绝和取消动作始终留在可视区；规划提问的建议项使用可滚动纵向卡片完整展示标题和说明，自由输入及拒绝栏固定在建议区下方。Slash 补全保留完整匹配集，由 `OptionList` 管理高亮和自动滚动，不在数据层截断不可见命令。时间线以 Textual 的 anchor 生命周期记录用户是否正在跟随底部，不以内容重组瞬间的滚动位置误报新内容；用户主动上滚才解除跟随。动态历史条目使用不参与文本选区的稳定根容器，避免 Textual 重组后的陈旧鼠标命中项访问已经脱离 DOM 的父节点。单次只运行一个会话 worker，不提供并发修改工作区；运行中允许编辑并保留下一份草稿，但 Enter 不排队提交，标记为运行期可用的只读 slash 命令仍可执行，因此 `/plan`、`/context` 和 `/help` 等不会被 busy 状态吞掉。
 
 ### 3.2 ApplicationRunner 与交互边界
 
-`ApplicationRunner` 为一个已持久化会话拥有单 Agent worker、每任务独立 `CancellationToken`、`InteractionBroker` 和 `LiveEventBus`。`start()` 拒绝并发任务，`cancel()` 设置协作式令牌并取消待处理交互，`wait()` 返回脱敏 `TaskReport`，`close()` 先取消再等待。
+`ApplicationRunner` 为一个已持久化会话拥有单 Agent worker、每任务独立 `CancellationToken`、`InteractionBroker` 和 `LiveEventBus`。`start()` 拒绝并发任务，并在新任务写入前持久取消恢复后已无 worker 等待的孤立交互；`cancel()` 设置协作式令牌并取消当前 worker 的待处理交互，`wait()` 返回脱敏 `TaskReport`，`close()` 先取消再等待。
 
-`InteractionBroker` 保证同一会话最多一个待处理请求；请求在 worker 等待前写 journal，决定在唤醒前写 journal。plain CLI 和 TUI 都只通过 `InteractionPort` 回答严格 `InteractionRequest`，恢复时沿用原 request ID，不重放模型调用。
+`InteractionBroker` 保证同一会话最多一个待处理请求；请求在 worker 等待前写 journal，决定在唤醒前写 journal。plain CLI 和 TUI 都只通过 `InteractionPort` 回答严格 `InteractionRequest`。同进程等待恢复沿用原 request ID；进程中断后不伪造已经消失的模型轮次，新任务开始时将孤立请求记录为取消，不重放模型调用。
 
 ### 3.3 AgentController
 
@@ -81,13 +81,13 @@ Provider 隔离模型厂商协议。标准接口 `stream(messages, tools, cancel
 
 模型返回的工具参数始终视为不可信输入。Provider 只接受 JSON 对象形式的 tool arguments，并把已收到 finish 但参数为非法 JSON、非对象或其他畸形响应转换为不可重试的 `invalid_response`；流迭代结束却没有 finish 则单独分类为可恢复的 `incomplete_stream`。ToolRuntime 继续负责字段、类型、工具存在性和权限等语义校验。
 
-`Message.reasoning_content` 只允许 assistant 携带，并参与序列化、恢复、上下文预算和 DeepSeek 工具调用历史回放。thinking 可由 Provider 显式开启但默认关闭；有效 delta 后发生网络异常仍不静默重试。若 SDK 迭代正常结束但缺少 finish，Controller 丢弃当前实时草稿并只重试同一模型轮次一次；两次均不完整才停止。assembler 未完成时不追加 assistant 消息或执行部分工具参数，既有已完成工具也不会因该重试再次执行。
+`Message.reasoning_content` 只允许 assistant 携带，并参与序列化、恢复、上下文预算和 DeepSeek 工具调用历史回放。thinking 默认开启，可通过 `DEEPSEEK_THINKING` 显式关闭；有效 delta 后发生网络异常仍不静默重试。若 SDK 迭代正常结束但缺少 finish，Controller 丢弃当前实时草稿并只重试同一模型轮次一次；两次均不完整才停止。assembler 未完成时不追加 assistant 消息或执行部分工具参数，既有已完成工具也不会因该重试再次执行。界面不展示原始 reasoning，只给出固定中文分析状态。
 
 ### 3.5 ConversationManager
 
 SessionState 保存完整进程内消息历史；ConversationManager 从该状态为每次请求构造新的受预算限制活动上下文，不修改原始消息。完整消息历史和发送给模型的上下文是两个不同概念：前者用于进程内审计，后者用于当前决策。
 
-保留优先级从高到低为：系统约束、当前任务、当前计划、最近错误、近期交互、已完成任务摘要、较旧工具细节。生产 CLI/TUI 为 `ConversationManager` 配置固定系统约束，明确 Plan 只读探索、计划更新与提交、审批后执行、真实验证和 `finish_task` 完成边界；该提示进入每次模型上下文和字符预算，但不写入 `SessionState`、journal 或 snapshot。默认总体预算为 60,000 字符，目标占用为 75%，活动上下文中的单个 tool 消息上限为 8,000 字符；第一版采用保守字符估算和确定性头尾截断，不依赖精确厂商 tokenizer。assistant 工具调用与对应 tool 结果作为原子交互组选择，避免产生不完整协议片段；强制内容自身超限时设置 `context_statistics.exhausted=true` 并由终止策略停止任务。
+保留优先级从高到低为：系统约束、当前任务、活动检查点、当前计划、最近错误、近期完整交互组和已完成任务摘要。生产 CLI/TUI 为 `ConversationManager` 注入 Provider 暴露的 `ModelCapabilities`：DeepSeek V4 目录默认使用 1,048,576 token 窗口和 32,768 token 最大输出，未知模型保守回退到 65,536 token，也允许环境变量覆盖。输入预算预留输出与协议空间，80% 触发压缩、50% 为压缩目标；首次使用保守 token 估算，后续以 API `prompt_tokens` 校准。未提供模型能力的兼容调用仍使用原有字符预算。assistant 工具调用与对应 tool 结果作为原子交互组选择，避免产生不完整协议片段；压缩后强制内容仍超过硬输入上限才设置耗尽并停止。
 
 ### 3.6 PlanManager 与权限模式
 
@@ -122,7 +122,7 @@ ToolRegistry 保存工具实现并按注册顺序生成 API 所需 JSON Schema�
 
 有效证据包括退出码为 0 且未超时的 `run_command`，以及成功的 `list_directory`、`read_file` 或 `search_text`；写文件、替换文本、计划更新、普通文本、失败工具、非零命令和超时命令均不算验证证据。成功的文件写入或替换会清空此前证据，后续失败或超时的验证尝试也会使旧证据失效，确保完成依据晚于最近一次修改且没有被更新的失败结果推翻。
 
-已实现的非成功终止包括：用户取消、最大轮数、任务总超时、连续错误、重复动作、上下文耗尽、模型失败、普通持久化失败、`persistence_ambiguous`、内部异常和普通文本响应。工具已产生副作用但结果无法记录时立即停止，报告“工作区可能已改变且不会自动重试”，恢复后不执行该调用。默认总超时为 300 秒，连续错误和重复动作阈值均为 3；阈值和单调时钟可注入测试。
+已实现的非成功终止包括：用户取消、显式任务总超时、连续错误、重复动作、无进展、上下文耗尽、模型失败、普通持久化失败、`persistence_ambiguous`、内部异常和普通文本响应。工具已产生副作用但结果无法记录时立即停止，报告“工作区可能已改变且不会自动重试”，恢复后不执行该调用。任务默认不设置总超时；每 60 个模型轮次结束一个执行周期，创建检查点并自动进入下一周期，累计轮次只用于展示和审计。动态上下文模式下连续错误或重复动作第一次达到阈值会压缩并恢复一次，再次达到同一阈值才停止；连续两个周期的可靠进展指纹相同则以无进展停止。
 
 ### 3.9 实时事件与可靠事实
 
@@ -225,7 +225,7 @@ INITIALIZING
 
 ## 6. 单轮数据流
 
-1. ConversationManager 从 `SessionState` 构造模型上下文，记录字符估算、裁剪和耗尽统计。
+1. ConversationManager 从 `SessionState` 构造模型上下文，记录模型窗口、Token 预算、校准估算、裁剪和压力状态。
 2. Provider 产生严格流式事件；LiveEventBus 向前端发送 delta，assembler 独立生成唯一 `ModelResponse`。
 3. 完整 assistant 消息先写 journal，再进入消息历史；失败草稿只存在于实时界面。
 4. Controller 顺序处理工具调用；PermissionGate 在任何副作用前执行硬拒绝、持久化和用户审批。
@@ -237,9 +237,9 @@ Controller 收到普通文本且没有工具调用时，以 `assistant_response`
 
 ## 7. 上下文策略
 
-每次请求必须保留系统约束、当前用户任务、当前计划和最近错误，并优先选择近期完整交互组。单次工具输出在活动上下文副本中按独立上限保留头尾；总体选择以默认 75% 目标占用为界，旧任务的原始工具细节不再发送。完整 `SessionState.messages` 不因构造或截断而改变。
+每次请求必须保留系统约束、原始用户任务、活动检查点、当前计划和最近错误，并优先选择检查点后的近期完整交互组。单次工具输出在活动上下文副本中按独立上限保留头尾；达到模型能力对应的压缩阈值后，Controller 先保存宿主生成的权威事实，再用无工具模型请求补充设计决定、待办和下一步；摘要失败时只使用确定性事实。完整 `SessionState.messages` 和 journal 不因构造或压缩而删除。
 
-每个已完成任务生成 `TaskSummary`，包含用户请求、结果、修改文件、验证命令、验证结果和限制。后续任务携带摘要，而不是此前全部原始工具输出。`/context` 明确区分当前请求的字符估算与最近一次 API 返回的实际 usage，并展示省略、截断和耗尽；它不宣称字符估算是精确 token。`/clear` 先写 context boundary，再清空活动历史和摘要，不回滚工作区文件或删除 journal。
+每个任务生成 `TaskSummary`；异常中断还保存 `ActiveTaskCheckpoint`，包含原始请求、Plan、执行周期、文件与验证证据、已完成工具调用 ID、最近错误和下一步。重新打开会话本身不调用模型；TUI 明确提供“继续中断任务”和“结束该任务”。继续时从检查点恢复而不创建新的原始任务，也不重新发送中断前旧 assistant 长文本；批准签名仍有效时恢复执行，否则安全回到规划审批。`/context` 展示模型窗口、有效输入、估算/实际 Token、阈值、压缩次数和执行周期；`/compact` 可在运行中的下一安全边界请求压缩。`/clear` 仍只清空活动上下文，不回滚工作区文件或删除 journal。
 
 ## 8. 错误和恢复
 
@@ -253,6 +253,7 @@ Controller 收到普通文本且没有工具调用时，以 `assistant_response`
 - Controller 错误：模型异常映射为 `model_failure`；未预期编排异常映射为固定脱敏的 `internal_error`。连续失败工具结果达到阈值时停止，任一成功工具结果清零连续错误计数。
 - 持久化错误：关键事实无法写入时停止为 `persistence_error`；修改性工具已经完成而结果无法写入时停止为 `persistence_ambiguous`，提示可能存在副作用并禁止自动重跑。
 - 用户中断：ApplicationRunner 设置 CancellationToken；Provider 在 chunk 边界关闭流，Shell 终止进程组，文件原子写完成后再报告取消。底层网络迭代器若阻塞，抢占时机仍取决于 SDK 返回控制。
+- 进程中断后恢复：只恢复 journal 中完整持久事实，不恢复流式草稿，也不自动重放工具。下一任务继承原始需求和持久计划的中断摘要；无人等待的旧审批先持久取消，再由新模型轮次根据当前工作区重新规划。
 
 ## 9. 安全模型
 
@@ -266,7 +267,7 @@ CommandPolicy 在启动 Bash 前识别明显危险命令。提权、系统控制
 
 - 迭代二已实现；设计见 `docs/ITERATION_2.md`，执行记录见实施计划和 `docs/PROJECT_STATE.md`。
 - 会话绑定当前只支持 `shared`；未来可在 `WorkspaceBinding` 边界增加 Git worktree，但不在当前实现中管理 worktree。
-- 可选后续包括 checkpoint/undo、`/compact`、会话导出、自动上下文压缩和受控 steering。
+- 可选后续包括工作区 undo、会话导出、受控 steering 和长期项目记忆。
 - 其他模型：实现新的 `ModelProvider`。
 - 新工具：实现统一 Tool 接口并注册，不改 Controller。
 

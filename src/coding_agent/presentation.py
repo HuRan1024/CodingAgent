@@ -69,6 +69,38 @@ def format_model_retry(data: Mapping[str, JsonValue]) -> str:
     return "Temporary model issue; retrying."
 
 
+def format_tool_call_summary(
+    tool_name: str,
+    arguments: Mapping[str, JsonValue],
+) -> str:
+    """Build a bounded display summary without exposing content or commands."""
+    if not isinstance(tool_name, str) or not tool_name:
+        raise ValueError("tool_name must be a non-empty string")
+    if not isinstance(arguments, Mapping):
+        raise TypeError("arguments must be a mapping")
+    path = _safe_inline(arguments.get("path"), fallback=".")
+    summaries = {
+        "list_directory": f"列出 {path}",
+        "read_file": f"读取 {path}",
+        "search_text": f"在 {path} 中搜索",
+        "write_file": f"写入 {path}",
+        "replace_text": f"修改 {path}",
+        "run_command": "运行命令",
+        "update_plan": "更新计划",
+        "submit_plan": "提交计划",
+        "ask_user": "询问用户",
+        "finish_task": "完成任务",
+    }
+    return summaries.get(tool_name, f"调用 {tool_name}")
+
+
+def _safe_inline(value: object, *, fallback: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        return fallback
+    normalized = " ".join(value.split())
+    return normalized if len(normalized) <= 60 else f"{normalized[:57]}..."
+
+
 def _nonnegative_int(value: object) -> int | None:
     return value if type(value) is int and value >= 0 else None
 

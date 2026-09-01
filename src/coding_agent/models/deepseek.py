@@ -14,6 +14,14 @@ from coding_agent.models.base import (
     ToolSchema,
     collect_response,
 )
+from coding_agent.models.capabilities import (
+    DEFAULT_COMPACTION_TARGET_RATIO,
+    DEFAULT_COMPACTION_TRIGGER_RATIO,
+    DEFAULT_EFFECTIVE_CONTEXT_RATIO,
+    DEFAULT_MAX_OUTPUT_TOKENS,
+    ModelCapabilities,
+    deepseek_model_capabilities,
+)
 from coding_agent.models.streaming import (
     ModelStreamEvent,
     ModelStreamEventKind,
@@ -46,7 +54,12 @@ class DeepSeekProvider:
         model: str,
         *,
         max_attempts: int = 3,
-        thinking_enabled: bool = False,
+        context_window_tokens: int | None = None,
+        max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS,
+        effective_context_ratio: float = DEFAULT_EFFECTIVE_CONTEXT_RATIO,
+        compaction_trigger_ratio: float = DEFAULT_COMPACTION_TRIGGER_RATIO,
+        compaction_target_ratio: float = DEFAULT_COMPACTION_TARGET_RATIO,
+        thinking_enabled: bool = True,
         sleep: Callable[[float], object] = time.sleep,
         event_sink: EventSink | None = None,
     ) -> None:
@@ -58,6 +71,14 @@ class DeepSeekProvider:
             raise TypeError("thinking_enabled must be bool")
         self._client = client
         self._model = model.strip()
+        self._capabilities = deepseek_model_capabilities(
+            self._model,
+            context_window_tokens=context_window_tokens,
+            max_output_tokens=max_output_tokens,
+            effective_context_ratio=effective_context_ratio,
+            compaction_trigger_ratio=compaction_trigger_ratio,
+            compaction_target_ratio=compaction_target_ratio,
+        )
         self._max_attempts = max_attempts
         self._thinking_enabled = thinking_enabled
         self._sleep = sleep
@@ -68,7 +89,7 @@ class DeepSeekProvider:
         cls,
         config: AgentConfig,
         *,
-        thinking_enabled: bool = False,
+        thinking_enabled: bool | None = None,
         event_sink: EventSink | None = None,
     ) -> DeepSeekProvider:
         try:
@@ -78,9 +99,20 @@ class DeepSeekProvider:
         return cls(
             client=OpenAI(api_key=config.api_key, base_url=config.base_url),
             model=config.model,
-            thinking_enabled=thinking_enabled,
+            context_window_tokens=config.context_window_tokens,
+            max_output_tokens=config.max_output_tokens,
+            effective_context_ratio=config.context_effective_ratio,
+            compaction_trigger_ratio=config.compaction_trigger_ratio,
+            compaction_target_ratio=config.compaction_target_ratio,
+            thinking_enabled=(
+                config.thinking_enabled if thinking_enabled is None else thinking_enabled
+            ),
             event_sink=event_sink,
         )
+
+    @property
+    def capabilities(self) -> ModelCapabilities:
+        return self._capabilities
 
     def complete(
         self,
@@ -101,6 +133,7 @@ class DeepSeekProvider:
             "model": self._model,
             "messages": [_to_api_message(message) for message in messages],
             "tools": list(tools),
+            "max_tokens": self._capabilities.max_output_tokens,
             "stream": True,
             "stream_options": {"include_usage": True},
             "extra_body": {

@@ -6,6 +6,7 @@ from coding_agent.agent.termination import TerminationPolicy, TerminationReason
 from coding_agent.cancellation import CancellationToken
 from coding_agent.context.manager import ConversationManager
 from coding_agent.models.base import ModelProviderError
+from coding_agent.models.capabilities import ModelCapabilities
 from coding_agent.models.fake import FakeModelProvider
 from coding_agent.models.streaming import (
     finish_event,
@@ -21,11 +22,13 @@ from coding_agent.models.types import (
     Message,
     MessageRole,
     ModelResponse,
+    PlanItem,
+    PlanStatus,
     ToolCall,
     UsageInfo,
 )
 from coding_agent.observability.events import EventKind, RecordingEventSink
-from coding_agent.session import SessionState, TaskSummary
+from coding_agent.session import ActiveTaskCheckpoint, SessionState, TaskSummary
 from coding_agent.tools.base import ToolContext, ToolOutcome, ToolSpec
 from coding_agent.tools.registry import ToolRegistry, ToolRuntime
 
@@ -185,6 +188,175 @@ def _finish_call(*, call_id: str = "finish-1") -> ToolCall:
             "limitations": "Full suite not run",
         },
     )
+
+
+def test_controller_compacts_active_task_and_continues_same_task(tmp_path) -> None:
+    capabilities = ModelCapabilities(context_window_tokens=16_384, max_output_tokens=1_024)
+    provider = FakeModelProvider(
+        [
+            _response(
+                Message(
+                    role=MessageRole.ASSISTANT,
+                    content="冗长的执行分析" * 4_000,
+                    tool_calls=[_plan_call()],
+                )
+            ),
+            _response(
+                Message(
+                    role=MessageRole.ASSISTANT,
+                    content=json.dumps(
+                        {
+                            "design_decisions": ["保留现有架构"],
+                            "pending_items": ["继续实现功能"],
+                            "next_action": "执行下一计划步骤",
+                        },
+                        ensure_ascii=False,
+                    ),
+                )
+            ),
+            _response(Message(role=MessageRole.ASSISTANT, content="已继续处理")),
+        ],
+        capabilities=capabilities,
+    )
+    registry = ToolRegistry()
+    runtime = ToolRuntime(registry, ToolContext.new(tmp_path))
+    state = SessionState.new(tmp_path)
+    events = RecordingEventSink()
+    controller = AgentController(
+        provider=provider,
+        runtime=runtime,
+        state=state,
+        conversation_manager=ConversationManager(capabilities=capabilities),
+        event_sink=events,
+    )
+
+    report = controller.run_task("实现一个较复杂的网页游戏")
+
+    assert report.stop_reason is TerminationReason.ASSISTANT_RESPONSE
+    assert state.active_checkpoint is None
+    checkpoint_events = [
+        event for event in events.events if event["kind"] == EventKind.CONTEXT_COMPACTED.value
+    ]
+    assert checkpoint_events
+    assert provider.requests[1].tools == ()
+    final_context = "\n".join(message.content or "" for message in provider.requests[2].messages)
+    assert "保留现有架构" in final_context
+    assert "冗长的执行分析" not in final_context
+
+
+def test_dynamic_context_rolls_iteration_limit_into_next_execution_cycle(tmp_path) -> None:
+    capabilities = ModelCapabilities(context_window_tokens=16_384, max_output_tokens=1_024)
+    provider = FakeModelProvider(
+        [
+            _response(Message(role=MessageRole.ASSISTANT, content=None, tool_calls=[_plan_call()])),
+            _response(
+                Message(
+                    role=MessageRole.ASSISTANT,
+                    content=json.dumps(
+                        {
+                            "design_decisions": ["保持当前实现"],
+                            "pending_items": ["继续下一周期"],
+                            "next_action": "继续执行",
+                        },
+                        ensure_ascii=False,
+                    ),
+                )
+            ),
+            _response(Message(role=MessageRole.ASSISTANT, content="第二周期继续完成")),
+        ],
+        capabilities=capabilities,
+    )
+    state = SessionState.new(tmp_path)
+    events = RecordingEventSink()
+    controller = AgentController(
+        provider=provider,
+        runtime=ToolRuntime(ToolRegistry(), ToolContext.new(tmp_path)),
+        state=state,
+        max_iterations=1,
+        conversation_manager=ConversationManager(capabilities=capabilities),
+        event_sink=events,
+    )
+
+    report = controller.run_task("完成跨周期任务")
+
+    assert report.stop_reason is TerminationReason.ASSISTANT_RESPONSE
+    assert report.iterations == 2
+    assert state.execution_cycle == 2
+    assert state.cumulative_iteration_count == 2
+    assert any(event["kind"] == EventKind.EXECUTION_CYCLE_STARTED.value for event in events.events)
+
+
+def test_dynamic_context_recovers_once_from_consecutive_tool_errors(tmp_path) -> None:
+    capabilities = ModelCapabilities(context_window_tokens=16_384, max_output_tokens=1_024)
+    provider = FakeModelProvider(
+        [
+            _response(
+                Message(
+                    role=MessageRole.ASSISTANT,
+                    content=None,
+                    tool_calls=[ToolCall(id="bad-1", name="missing_tool", arguments={})],
+                )
+            ),
+            _response(
+                Message(
+                    role=MessageRole.ASSISTANT,
+                    content=json.dumps(
+                        {
+                            "pending_items": ["改用可用工具"],
+                            "next_action": "继续执行",
+                        },
+                        ensure_ascii=False,
+                    ),
+                )
+            ),
+            _response(Message(role=MessageRole.ASSISTANT, content="已从工具错误中恢复")),
+        ],
+        capabilities=capabilities,
+    )
+    events = RecordingEventSink()
+    controller = AgentController(
+        provider=provider,
+        runtime=ToolRuntime(ToolRegistry(), ToolContext.new(tmp_path)),
+        state=SessionState.new(tmp_path),
+        termination_policy=TerminationPolicy(max_consecutive_errors=1),
+        conversation_manager=ConversationManager(capabilities=capabilities),
+        event_sink=events,
+    )
+
+    report = controller.run_task("完成任务")
+
+    assert report.stop_reason is TerminationReason.ASSISTANT_RESPONSE
+    assert any(event["kind"] == EventKind.SAFETY_RECOVERY_STARTED.value for event in events.events)
+
+
+def test_two_unchanged_execution_cycles_stop_as_no_progress(tmp_path) -> None:
+    capabilities = ModelCapabilities(context_window_tokens=16_384, max_output_tokens=1_024)
+    provider = FakeModelProvider(
+        [
+            _response(Message(role=MessageRole.ASSISTANT, content=None, tool_calls=[_plan_call()])),
+            _response(Message(role=MessageRole.ASSISTANT, content="{}")),
+            _response(
+                Message(
+                    role=MessageRole.ASSISTANT,
+                    content=None,
+                    tool_calls=[_plan_call(call_id="plan-2")],
+                )
+            ),
+        ],
+        capabilities=capabilities,
+    )
+    controller = AgentController(
+        provider=provider,
+        runtime=ToolRuntime(ToolRegistry(), ToolContext.new(tmp_path)),
+        state=SessionState.new(tmp_path),
+        max_iterations=1,
+        conversation_manager=ConversationManager(capabilities=capabilities),
+    )
+
+    report = controller.run_task("避免无进展循环")
+
+    assert report.stop_reason is TerminationReason.NO_PROGRESS
+    assert report.iterations == 2
 
 
 def _controller(
@@ -593,6 +765,112 @@ def test_controller_retries_one_incomplete_model_turn_without_executing_partial_
     ]
 
 
+def test_interrupted_task_is_summarized_without_replaying_old_assistant_text(
+    tmp_path,
+) -> None:
+    state = SessionState.new(tmp_path)
+    state.messages.extend(
+        [
+            Message(role=MessageRole.USER, content="创建一个可在浏览器运行的 2048 游戏"),
+            Message(
+                role=MessageRole.ASSISTANT,
+                content="这段旧回复不应在恢复后重复进入上下文。",
+            ),
+        ]
+    )
+    state.active_task_start_index = 0
+    state.current_plan.append(
+        PlanItem(
+            id="step-1",
+            description="实现游戏核心逻辑",
+            status=PlanStatus.IN_PROGRESS,
+            verification="检查移动和合并规则",
+        )
+    )
+    controller, provider, _, _ = _controller(
+        tmp_path,
+        [_response(Message(role=MessageRole.ASSISTANT, content="我会先核验当前文件。"))],
+        conversation_manager=ConversationManager(),
+        state=state,
+    )
+
+    controller.run_task("继续")
+
+    context_text = "\n".join(message.content or "" for message in provider.requests[0].messages)
+    assert "创建一个可在浏览器运行的 2048 游戏" in context_text
+    assert "实现游戏核心逻辑" in context_text
+    assert "这段旧回复不应在恢复后重复进入上下文" not in context_text
+    assert "继续" in context_text
+
+
+def test_failed_task_keeps_a_durable_checkpoint_for_explicit_resume(tmp_path) -> None:
+    state = SessionState.new(tmp_path)
+    controller = AgentController(
+        provider=FailingAfterDeltaProvider(),
+        runtime=ToolRuntime(ToolRegistry(), ToolContext.new(tmp_path)),
+        state=state,
+    )
+
+    report = controller.run_task("继续实现较长的网页游戏任务")
+
+    assert report.stop_reason is TerminationReason.MODEL_FAILURE
+    assert state.active_task_start_index == 0
+    assert state.active_checkpoint is not None
+    assert state.active_checkpoint.original_request == "继续实现较长的网页游戏任务"
+
+
+def test_explicit_continue_resumes_checkpoint_without_resetting_plan(tmp_path) -> None:
+    capabilities = ModelCapabilities(context_window_tokens=16_384, max_output_tokens=1_024)
+    state = SessionState.new(tmp_path)
+    plan = PlanItem(
+        id="step-1",
+        description="实现滑动与合并规则",
+        status=PlanStatus.IN_PROGRESS,
+        verification="验证四个方向的移动结果",
+    )
+    state.messages.extend(
+        [
+            Message(role=MessageRole.USER, content="实现一个完整的 2048 网页游戏"),
+            Message(role=MessageRole.ASSISTANT, content="中断前的旧回复不应重新发送"),
+        ]
+    )
+    state.current_plan = [plan]
+    state.active_task_start_index = 0
+    state.active_checkpoint = ActiveTaskCheckpoint(
+        original_request="实现一个完整的 2048 网页游戏",
+        phase=AgentPhase.EXECUTING,
+        plan=[plan],
+        execution_cycle=2,
+        cycle_iteration=4,
+        cumulative_iterations=64,
+        compacted_through_message_index=2,
+        compaction_count=1,
+        design_decisions=["保留浏览器原生实现"],
+        pending_items=["完成计分与重开"],
+        next_action="继续实现核心逻辑",
+    )
+    provider = FakeModelProvider(
+        [_response(Message(role=MessageRole.ASSISTANT, content="已从检查点继续"))],
+        capabilities=capabilities,
+    )
+    controller = AgentController(
+        provider=provider,
+        runtime=ToolRuntime(ToolRegistry(), ToolContext.new(tmp_path)),
+        state=state,
+        conversation_manager=ConversationManager(capabilities=capabilities),
+    )
+
+    report = controller.run_task("继续")
+
+    context_text = "\n".join(message.content or "" for message in provider.requests[0].messages)
+    assert report.stop_reason is TerminationReason.ASSISTANT_RESPONSE
+    assert "实现一个完整的 2048 网页游戏" in context_text
+    assert "保留浏览器原生实现" in context_text
+    assert "完成计分与重开" in context_text
+    assert "中断前的旧回复不应重新发送" not in context_text
+    assert "实现滑动与合并规则" in context_text
+
+
 def test_controller_stops_after_one_incomplete_stream_retry(tmp_path) -> None:
     sink = RecordingEventSink()
     controller, provider, tool, state = _controller(
@@ -827,6 +1105,10 @@ def test_controller_emits_ordered_lifecycle_events(tmp_path) -> None:
     tool_completed = next(
         event for event in event_sink.events if event["kind"] == EventKind.TOOL_CALL_COMPLETED.value
     )
+    tool_started = next(
+        event for event in event_sink.events if event["kind"] == EventKind.TOOL_CALL_STARTED.value
+    )
+    assert tool_started["data"]["summary"] == "更新计划"
     assert tool_completed["data"]["metadata"] == {}
     assert tool_completed["data"]["error"] is None
 

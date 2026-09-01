@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from coding_agent.models.types import Message, MessageRole
+from coding_agent.models.types import AgentPhase, Message, MessageRole
 from coding_agent.persistence.journal import (
     JournalCorruptionError,
     JournalSequenceError,
@@ -10,6 +10,7 @@ from coding_agent.persistence.journal import (
     SessionEventKind,
     SessionJournal,
 )
+from coding_agent.session import ActiveTaskCheckpoint
 
 
 def _user_event(sequence: int, content: str = "inspect") -> SessionEvent:
@@ -121,3 +122,27 @@ def test_session_event_rejects_wrong_payload_for_kind() -> None:
             kind=SessionEventKind.USER_MESSAGE,
             data={"unexpected": "value"},
         )
+
+
+def test_journal_round_trips_active_context_checkpoint(tmp_path: Path) -> None:
+    journal = SessionJournal.create(tmp_path / "events.jsonl")
+    checkpoint = ActiveTaskCheckpoint(
+        original_request="继续复杂任务",
+        phase=AgentPhase.EXECUTING,
+        execution_cycle=2,
+        cycle_iteration=1,
+        cumulative_iterations=61,
+        compacted_through_message_index=8,
+        compaction_count=1,
+        next_action="继续当前计划步骤",
+    )
+
+    journal.append(
+        SessionEvent(
+            sequence=1,
+            kind=SessionEventKind.CONTEXT_CHECKPOINT,
+            data={"checkpoint": checkpoint.to_dict()},
+        )
+    )
+
+    assert journal.read_valid()[0].data == {"checkpoint": checkpoint.to_dict()}

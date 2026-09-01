@@ -22,6 +22,7 @@ class TerminationReason(StrEnum):
     TOTAL_TIMEOUT = "total_timeout"
     CONSECUTIVE_ERRORS = "consecutive_errors"
     REPEATED_ACTION = "repeated_action"
+    NO_PROGRESS = "no_progress"
     MAX_ITERATIONS = "max_iterations"
     MODEL_FAILURE = "model_failure"
     MODEL_ERROR = "model_failure"
@@ -84,8 +85,8 @@ class TerminationPolicy:
     def __init__(
         self,
         *,
-        max_iterations: int = 20,
-        total_timeout_seconds: float = 300.0,
+        max_iterations: int = 60,
+        total_timeout_seconds: float | None = None,
         max_consecutive_errors: int = 3,
         repeated_action_limit: int = 3,
         clock: Callable[[], float] = time.monotonic,
@@ -97,13 +98,16 @@ class TerminationPolicy:
         self.repeated_action_limit = self._require_positive_int(
             repeated_action_limit, "repeated_action_limit"
         )
-        if type(total_timeout_seconds) not in (int, float):
-            raise TypeError("total_timeout_seconds must be numeric")
-        if not math.isfinite(total_timeout_seconds) or total_timeout_seconds <= 0:
-            raise ValueError("total_timeout_seconds must be finite and positive")
+        if total_timeout_seconds is not None:
+            if type(total_timeout_seconds) not in (int, float):
+                raise TypeError("total_timeout_seconds must be numeric or None")
+            if not math.isfinite(total_timeout_seconds) or total_timeout_seconds <= 0:
+                raise ValueError("total_timeout_seconds must be finite and positive")
         if not callable(clock):
             raise TypeError("clock must be callable")
-        self.total_timeout_seconds = float(total_timeout_seconds)
+        self.total_timeout_seconds = (
+            None if total_timeout_seconds is None else float(total_timeout_seconds)
+        )
         self._clock = clock
         self._started_at = 0.0
         self._last_action_signature: str | None = None
@@ -124,6 +128,13 @@ class TerminationPolicy:
         self._last_action_signature = None
         self._repeated_action_count = 0
         self._verification_call_ids.clear()
+
+    def reset_safety_counters(self, state: SessionState) -> None:
+        if not isinstance(state, SessionState):
+            raise TypeError("state must be SessionState")
+        state.consecutive_error_count = 0
+        self._last_action_signature = None
+        self._repeated_action_count = 0
 
     def observe_action(self, call: ToolCall) -> None:
         signature = json.dumps(
@@ -203,7 +214,10 @@ class TerminationPolicy:
             return TerminationDecision.stop(TerminationReason.USER_CANCELLED)
         if state.context_statistics.get("exhausted") is True:
             return TerminationDecision.stop(TerminationReason.CONTEXT_EXHAUSTED)
-        if self._clock() - self._started_at >= self.total_timeout_seconds:
+        if (
+            self.total_timeout_seconds is not None
+            and self._clock() - self._started_at >= self.total_timeout_seconds
+        ):
             return TerminationDecision.stop(TerminationReason.TOTAL_TIMEOUT)
         if state.consecutive_error_count >= self.max_consecutive_errors:
             return TerminationDecision.stop(TerminationReason.CONSECUTIVE_ERRORS)

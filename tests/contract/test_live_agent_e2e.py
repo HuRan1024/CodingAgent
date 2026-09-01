@@ -7,7 +7,7 @@ import os
 import subprocess
 import sys
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -18,7 +18,7 @@ from tests.support.demo_projects import demo_project_path, prepare_demo_project
 from coding_agent.agent.controller import AgentController, TaskReport
 from coding_agent.application.runner import ApplicationRunner
 from coding_agent.cancellation import CancellationToken
-from coding_agent.config import AgentConfig
+from coding_agent.config import AgentConfig, load_project_environment
 from coding_agent.context.manager import CODING_AGENT_SYSTEM_PROMPT, ConversationManager
 from coding_agent.interaction.broker import InteractionBroker
 from coding_agent.interaction.types import (
@@ -30,13 +30,13 @@ from coding_agent.interaction.types import (
 from coding_agent.models.base import ModelProvider, ToolSchema
 from coding_agent.models.deepseek import DeepSeekProvider
 from coding_agent.models.streaming import ModelStreamEvent
-from coding_agent.models.types import Message, MessageRole
+from coding_agent.models.types import AgentPhase, Message, MessageRole, PlanItem, PlanStatus
 from coding_agent.observability.events import RecordingEventSink
 from coding_agent.observability.live_bus import LiveEventBus
 from coding_agent.permissions.gate import PermissionGate
 from coding_agent.persistence.store import SessionStore
-from coding_agent.session import SessionState
-from coding_agent.tools.base import ToolLimits
+from coding_agent.session import ActiveTaskCheckpoint, SessionState, TaskSummary
+from coding_agent.tools.base import ToolLimits, ToolResult
 from coding_agent.tools.registry import create_default_runtime
 
 pytestmark = pytest.mark.contract
@@ -76,9 +76,10 @@ class RecordingProvider:
 
 
 def _live_config() -> AgentConfig:
-    if not os.environ.get("DEEPSEEK_API_KEY", "").strip():
+    environment = load_project_environment()
+    if not environment.get("DEEPSEEK_API_KEY", "").strip():
         pytest.skip("DEEPSEEK_API_KEY is not set")
-    return AgentConfig.from_env()
+    return AgentConfig.from_env(environment)
 
 
 def _new_workspace(label: str) -> Path:
@@ -96,6 +97,7 @@ def _build_runner(
     workspace: Path,
     *,
     recording_provider: bool = False,
+    prepare_state: Callable[[SessionState], None] | None = None,
 ) -> tuple[
     ApplicationRunner,
     InteractionBroker,
@@ -112,6 +114,8 @@ def _build_runner(
     state_root = workspace.parent / ".state" / workspace.name
     session_store = SessionStore(workspace, state_root=state_root)
     state = session_store.create().state
+    if prepare_state is not None:
+        prepare_state(state)
     broker = InteractionBroker(
         session_store.journal(state.session_id),
         session_id=state.session_id,
@@ -128,6 +132,7 @@ def _build_runner(
         max_iterations=config.max_iterations,
         conversation_manager=ConversationManager(
             system_prompt=CODING_AGENT_SYSTEM_PROMPT,
+            capabilities=provider.capabilities,
         ),
         event_sink=event_bus,
         permission_gate=permission_gate,
@@ -284,6 +289,94 @@ def test_live_agent_reuses_session_for_two_read_only_tasks() -> None:
         "Completed task summaries" in (message.content or "") for message in second_initial_context
     )
     assert all(message.role is not MessageRole.TOOL for message in second_initial_context)
+
+
+def test_live_agent_continues_approved_plan_with_compact_recovery_context() -> None:
+    workspace = _new_workspace("resume-approved")
+
+    def prepare_state(state: SessionState) -> None:
+        plan = PlanItem(
+            id="inspect-readme",
+            description="只读检查 README.md 并总结项目用途",
+            status=PlanStatus.IN_PROGRESS,
+            verification="使用 read_file 读取 README.md 后核对总结",
+        )
+        state.current_plan = [plan]
+        state.messages.extend(
+            [
+                Message(role=MessageRole.USER, content="只读检查 README.md 并总结项目用途"),
+                Message(
+                    role=MessageRole.TOOL,
+                    content=json.dumps(
+                        ToolResult(
+                            call_id="restored-plan",
+                            tool_name="update_plan",
+                            success=True,
+                            data={"items": [plan.to_dict()]},
+                        ).to_dict(),
+                        ensure_ascii=False,
+                    ),
+                    tool_call_id="restored-plan",
+                ),
+                Message(
+                    role=MessageRole.TOOL,
+                    content=json.dumps(
+                        ToolResult(
+                            call_id="restored-approval",
+                            tool_name="submit_plan",
+                            success=True,
+                            data={"approved": True, "version": 1, "feedback": None},
+                        ).to_dict(),
+                        ensure_ascii=False,
+                    ),
+                    tool_call_id="restored-approval",
+                ),
+            ]
+        )
+        state.task_summaries.append(
+            TaskSummary(
+                user_request="只读检查 README.md 并总结项目用途",
+                result="上一轮达到操作上限，需要从已批准计划继续。",
+                verification_results=["旧工具输出" * 4_000],
+                limitations=["恢复后重新核验工作区"],
+            )
+        )
+        state.active_task_start_index = 0
+        state.active_checkpoint = ActiveTaskCheckpoint(
+            original_request="只读检查 README.md 并总结项目用途",
+            phase=AgentPhase.EXECUTING,
+            plan=[plan],
+            execution_cycle=2,
+            cycle_iteration=4,
+            cumulative_iterations=64,
+            compacted_through_message_index=len(state.messages),
+            compaction_count=1,
+            design_decisions=["保持只读检查，不修改工作区文件"],
+            pending_items=["读取 README.md 并完成总结"],
+            next_action="沿用已批准计划读取 README.md",
+        )
+
+    runner, broker, state, event_sink, provider = _build_runner(
+        workspace,
+        recording_provider=True,
+        prepare_state=prepare_state,
+    )
+    assert provider is not None
+
+    report = _run_with_approvals(runner, broker, "请继续")
+
+    assert report.succeeded is True
+    assert event_sink.events[0]["data"]["resumed_approved_plan"] is True
+    assert event_sink.events[0]["data"]["resumed_checkpoint"] is True
+    first_context = "\n".join(message.content or "" for message in provider.requests[0])
+    assert "只读检查 README.md 并总结项目用途" in first_context
+    assert "当前计划已获批准" in first_context
+    assert "旧工具输出" * 200 not in first_context
+    assert not any(
+        event.kind.value == "interaction_request"
+        and event.data["request"]["kind"] == InteractionKind.PLAN_APPROVAL.value
+        for event in broker.journal.read_valid()
+    )
 
 
 def test_live_cli_entry_completes_and_does_not_leak_api_key() -> None:

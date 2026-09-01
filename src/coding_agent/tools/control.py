@@ -67,7 +67,15 @@ _PLAN_ITEM_SCHEMA: dict[str, JsonValue] = {
                 "item may be in_progress."
             ),
         },
-        "verification": {"type": "string", "minLength": 1},
+        "verification": {
+            "type": "string",
+            "minLength": 1,
+            "description": (
+                "Acceptance criterion for this item. After approval, preserve this text "
+                "exactly during status-only updates. Do not replace it with observed results; "
+                "report those through finish_task.verification."
+            ),
+        },
     },
     "required": ["id", "description", "status", "verification"],
     "additionalProperties": False,
@@ -84,7 +92,9 @@ class UpdatePlanTool:
             "meta item for creating, updating, or submitting the plan. New items may start "
             "as pending, in_progress, or blocked, but never completed. A blocked item must "
             "return to pending or in_progress before completed; a completed item may stay "
-            "completed or reopen as in_progress."
+            "completed or reopen as in_progress. After approval, status-only updates must "
+            "copy every id, description, and verification exactly and change only status; "
+            "otherwise approval is revoked and submit_plan is required again."
         ),
         parameters={
             "type": "object",
@@ -127,7 +137,11 @@ class UpdatePlanTool:
 class SubmitPlanTool:
     spec = ToolSpec(
         name="submit_plan",
-        description="Submit the current plan for explicit user approval.",
+        description=(
+            "Submit the current plan once for explicit user approval. Treat only "
+            "approved=true as approval. If approved=false, follow the feedback and revise "
+            "the plan instead of resubmitting the same plan."
+        ),
         parameters={
             "type": "object",
             "properties": {},
@@ -206,7 +220,10 @@ class SubmitPlanTool:
 class AskUserTool:
     spec = ToolSpec(
         name="ask_user",
-        description="Ask the user one blocking question and return the durable answer.",
+        description=(
+            "Ask the user one blocking question and return the durable answer. Use the "
+            "user's language. For a bounded choice, provide two to four concise options."
+        ),
         parameters={
             "type": "object",
             "properties": {
@@ -293,7 +310,7 @@ class FinishTaskTool:
 
 
 def _render_plan_for_approval(manager: PlanManager) -> str:
-    lines = [f"Plan version: {manager.structure_version}", "Approve this plan?"]
+    lines = [f"计划版本：{manager.structure_version}", "是否批准以下计划？"]
     for index, item in enumerate(manager.items, start=1):
         lines.append(f"{index}. {item.description} — {item.verification}")
     return "\n".join(lines)

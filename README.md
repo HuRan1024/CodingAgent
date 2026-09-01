@@ -76,7 +76,7 @@ coding-agent /path/to/project
 
 活动上下文默认以 60,000 字符预算和 75% 目标占用构造，单个 tool 消息在上下文副本中最多保留 8,000 字符并带头尾截断元数据。字符数是确定性近似，不是厂商精确 token 计算。会话默认保存在 `${XDG_STATE_HOME:-~/.local/state}/coding-agent`，按规范工作区摘要和 session UUID 隔离；当前 `WorkspaceBinding` 只实现共享工作区，不自动创建 Git worktree。
 
-真实 API Key 不得写入仓库、journal、README 或演示视频。DeepSeekProvider 的 thinking 默认关闭，但内部 assistant `reasoning_content` 已可严格序列化、恢复、裁剪并在工具调用历史中回传；显式开启仍应先运行真实模型契约测试确认当前远端协议。
+真实 API Key 不得写入仓库、journal、README 或演示视频。DeepSeekProvider 默认启用 thinking；可通过 `DEEPSEEK_THINKING=disabled` 关闭，也接受 `enabled/disabled`、`true/false`、`1/0` 和 `on/off`。内部 assistant `reasoning_content` 会严格序列化、恢复、裁剪并在工具调用历史中回传；plain CLI 与 TUI 只显示简短中文分析状态，不输出原始 reasoning。
 
 ## 隔离演示项目
 

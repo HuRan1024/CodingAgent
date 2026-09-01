@@ -14,7 +14,7 @@ from coding_agent.context.manager import ConversationManager
 from coding_agent.interaction.broker import InteractionBroker
 from coding_agent.interaction.types import InteractionKind, InteractionRequest
 from coding_agent.models.fake import FakeModelProvider
-from coding_agent.models.streaming import text_delta
+from coding_agent.models.streaming import reasoning_delta, text_delta
 from coding_agent.models.types import (
     AgentPhase,
     JsonValue,
@@ -390,6 +390,27 @@ def test_default_plain_output_keeps_text_deltas_on_one_line(
     )
 
     assert capsys.readouterr().out == "I'll continue.\n"
+
+
+def test_plain_output_hides_raw_reasoning_and_shows_one_chinese_status(tmp_path: Path) -> None:
+    state = SessionState.new(tmp_path)
+    output: list[str] = []
+    session = InteractiveSession(
+        controller=RecordingController(),  # type: ignore[arg-type]
+        state=state,
+        output_fn=output.append,
+    )
+    session.show_event(AgentEvent.now(EventKind.MODEL_CALL_STARTED, session_id=state.session_id))
+    for delta in ("First inspect the files.", "Then choose the implementation."):
+        session.show_event(
+            AgentEvent.now(
+                EventKind.MODEL_STREAM_EVENT,
+                session_id=state.session_id,
+                data=reasoning_delta(delta).to_dict(),
+            )
+        )
+
+    assert output == ["正在分析任务与下一步操作…"]
 
 
 def test_plain_output_explains_incomplete_stream_retry_without_internal_noise(

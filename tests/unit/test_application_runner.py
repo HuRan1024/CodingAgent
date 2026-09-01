@@ -15,6 +15,7 @@ from coding_agent.application.runner import (
 )
 from coding_agent.cancellation import CancellationToken
 from coding_agent.interaction.broker import InteractionBroker
+from coding_agent.interaction.types import InteractionKind, InteractionRequest
 from coding_agent.models.streaming import text_delta
 from coding_agent.observability.events import AgentEvent, EventKind
 from coding_agent.persistence.journal import SessionEventKind
@@ -140,6 +141,40 @@ def test_runner_persists_task_boundary_and_sanitizes_worker_exception(
     ]
     recovered = store.resume(runner.state.session_id)
     assert recovered.status is SessionRecoveryStatus.READY
+
+
+def test_runner_discards_orphaned_recovered_interaction_before_new_task(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    store = SessionStore(workspace, state_root=tmp_path / "state")
+    recovery = store.create()
+    request = InteractionRequest.new(
+        session_id=recovery.state.session_id,
+        kind=InteractionKind.PLAN_APPROVAL,
+        body="Approve the interrupted plan?",
+        options=["approve", "modify", "cancel"],
+    )
+    broker = InteractionBroker(
+        store.journal(recovery.state.session_id),
+        session_id=recovery.state.session_id,
+        pending_request=request,
+    )
+    runner = ApplicationRunner(
+        controller=ImmediateController(),
+        state=recovery.state,
+        session_store=store,
+        interaction_broker=broker,
+    )
+
+    runner.start("continue safely")
+    runner.wait(timeout=1.0)
+
+    assert broker.pending_request is None
+    events = store.journal(recovery.state.session_id).read_valid()
+    assert events[0].kind is SessionEventKind.INTERACTION_DECISION
+    assert events[0].data["decision"]["choice"] == "cancel"
 
 
 def test_close_cancels_active_task_and_waits_for_worker(tmp_path: Path) -> None:

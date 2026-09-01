@@ -2,9 +2,21 @@ import json
 
 import pytest
 
-from coding_agent.context.manager import CODING_AGENT_SYSTEM_PROMPT, ConversationManager
-from coding_agent.models.types import Message, MessageRole, PlanItem, PlanStatus, ToolCall
-from coding_agent.session import SessionState, TaskSummary
+from coding_agent.context.manager import (
+    CODING_AGENT_SYSTEM_PROMPT,
+    ContextPressure,
+    ConversationManager,
+)
+from coding_agent.models.capabilities import ModelCapabilities
+from coding_agent.models.types import (
+    AgentPhase,
+    Message,
+    MessageRole,
+    PlanItem,
+    PlanStatus,
+    ToolCall,
+)
+from coding_agent.session import ActiveTaskCheckpoint, SessionState, TaskSummary
 
 
 def _state_with_current_task() -> SessionState:
@@ -171,6 +183,36 @@ def test_context_build_is_deterministic() -> None:
     assert second == first
 
 
+def test_context_reserves_compact_prior_summary_before_recent_messages() -> None:
+    state = SessionState.new("/tmp/project")
+    state.task_summaries.extend(
+        [
+            TaskSummary(
+                user_request="在当前目录创建并完成 2048 游戏",
+                result="Task ended with max_iterations",
+                verification_results=["R" * 12_000 for _ in range(4)],
+                limitations=["Task ended with max_iterations"],
+            ),
+            TaskSummary(
+                user_request="请继续",
+                result="Task ended with consecutive_errors",
+                verification_results=["E" * 12_000 for _ in range(4)],
+                limitations=["Task ended with consecutive_errors"],
+            ),
+        ]
+    )
+    state.messages.append(Message(role=MessageRole.USER, content="请继续"))
+    state.active_task_start_index = 0
+
+    context = ConversationManager(max_context_chars=12_000).build_context(state)
+    text = "\n".join(message.content or "" for message in context)
+
+    assert "在当前目录创建并完成 2048 游戏" in text
+    assert "请继续" in text
+    assert "verification_observation_count" in text
+    assert len(text) < 9_000
+
+
 def test_configured_system_prompt_precedes_task_without_mutating_session() -> None:
     state = SessionState.new("/tmp/project")
     state.messages.append(Message(role=MessageRole.USER, content="repair the project"))
@@ -192,6 +234,11 @@ def test_configured_system_prompt_precedes_task_without_mutating_session() -> No
     assert "blocked item must return to pending or in_progress before completed" in prompt
     assert "completed item may stay completed or reopen as in_progress" in prompt
     assert "Do not add a meta plan item" in (context[0].content or "")
+    assert "copy every id, description, and verification exactly" in (context[0].content or "")
+    assert "Changing description or verification revokes approval" in (context[0].content or "")
+    assert "CRITICAL LANGUAGE RULE" in (context[0].content or "")
+    assert "For a Chinese task, all such text must be Chinese" in (context[0].content or "")
+    assert "do not repeat previous assistant prose" in (context[0].content or "")
     assert [message.to_dict() for message in state.messages] == original_messages
 
 
@@ -209,3 +256,78 @@ def test_configured_system_prompt_precedes_task_without_mutating_session() -> No
 def test_context_manager_rejects_invalid_limits(kwargs: dict[str, object]) -> None:
     with pytest.raises((TypeError, ValueError)):
         ConversationManager(**kwargs)  # type: ignore[arg-type]
+
+
+def test_token_budget_requests_compaction_before_model_hard_limit() -> None:
+    state = SessionState.new("/tmp/project")
+    state.messages.extend(
+        [
+            Message(role=MessageRole.USER, content="build a long project"),
+            Message(role=MessageRole.ASSISTANT, content="A" * 24_000),
+        ]
+    )
+    state.active_task_start_index = 0
+    capabilities = ModelCapabilities(
+        context_window_tokens=16_384,
+        max_output_tokens=1_024,
+    )
+
+    result = ConversationManager(capabilities=capabilities).build(state)
+
+    assert result.pressure is ContextPressure.COMPACT_REQUIRED
+    assert result.statistics["budget_tokens"] == capabilities.budget.hard_input_tokens
+    assert result.statistics["compact_trigger_tokens"] == 5_160
+    assert result.statistics["estimated_uncompacted_tokens"] > 5_160
+    assert result.statistics["exhausted"] is False
+
+
+def test_active_checkpoint_replaces_compacted_prefix_in_model_context() -> None:
+    state = SessionState.new("/tmp/project")
+    state.messages.extend(
+        [
+            Message(role=MessageRole.USER, content="创建 2048 网页游戏"),
+            Message(role=MessageRole.ASSISTANT, content="旧的冗长分析" * 2_000),
+            Message(role=MessageRole.ASSISTANT, content="最近保留的观察"),
+        ]
+    )
+    state.active_task_start_index = 0
+    state.active_checkpoint = ActiveTaskCheckpoint(
+        original_request="创建 2048 网页游戏",
+        phase=AgentPhase.EXECUTING,
+        compacted_through_message_index=2,
+        compaction_count=1,
+        design_decisions=["使用原生 JavaScript"],
+        next_action="实现移动逻辑",
+    )
+
+    result = ConversationManager(
+        capabilities=ModelCapabilities(context_window_tokens=16_384, max_output_tokens=1_024)
+    ).build(state)
+    text = "\n".join(message.content or "" for message in result.messages)
+
+    assert "创建 2048 网页游戏" in text
+    assert "使用原生 JavaScript" in text
+    assert "实现移动逻辑" in text
+    assert "最近保留的观察" in text
+    assert "旧的冗长分析" not in text
+    assert result.pressure is ContextPressure.NORMAL
+
+
+def test_prompt_usage_calibrates_future_token_estimates() -> None:
+    capabilities = ModelCapabilities(context_window_tokens=16_384, max_output_tokens=1_024)
+    manager = ConversationManager(capabilities=capabilities)
+    state = SessionState.new("/workspace")
+    state.messages.append(Message(role=MessageRole.USER, content="实现一个网页游戏" * 40))
+    state.active_task_start_index = 0
+    first = manager.build(state)
+    estimated = first.statistics["estimated_tokens"]
+    assert type(estimated) is int
+
+    manager.observe_prompt_usage(
+        estimated_tokens=estimated,
+        actual_tokens=estimated * 2,
+    )
+    second = manager.build(state)
+
+    assert second.statistics["token_calibration_ratio"] > 1.0
+    assert second.statistics["estimated_tokens"] > estimated

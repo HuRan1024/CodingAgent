@@ -23,6 +23,7 @@ from coding_agent.models.types import (
     _require_mapping,
     _require_nonempty_string,
 )
+from coding_agent.session import ActiveTaskCheckpoint
 from coding_agent.tools.base import ToolResult
 
 
@@ -49,6 +50,7 @@ class SessionEventKind(StrEnum):
     INTERACTION_DECISION = "interaction_decision"
     CONTEXT_BOUNDARY = "context_boundary"
     TASK_TERMINATED = "task_terminated"
+    CONTEXT_CHECKPOINT = "context_checkpoint"
 
 
 @dataclass(slots=True)
@@ -223,5 +225,20 @@ def _validate_event_data(
     if kind is SessionEventKind.CONTEXT_BOUNDARY:
         _require_exact_keys(mapping, {"reason"}, label)
         return {"reason": _require_nonempty_string(mapping["reason"], f"{label}.reason")}
+    if kind is SessionEventKind.CONTEXT_CHECKPOINT:
+        _require_exact_keys(mapping, {"checkpoint"}, label)
+        checkpoint = ActiveTaskCheckpoint.from_dict(mapping["checkpoint"])
+        return {"checkpoint": checkpoint.to_dict()}
+    if kind is SessionEventKind.TASK_TERMINATED:
+        actual = set(mapping)
+        if "reason" not in actual or actual - {"reason", "resumable"}:
+            _require_exact_keys(mapping, {"reason", "resumable"}, label)
+        reason = _require_nonempty_string(mapping["reason"], f"{label}.reason")
+        if "resumable" not in mapping:
+            return {"reason": reason}
+        resumable = mapping["resumable"]
+        if type(resumable) is not bool:
+            raise TypeError(f"{label}.resumable must be a boolean")
+        return {"reason": reason, "resumable": resumable}
     _require_exact_keys(mapping, {"reason"}, label)
     return {"reason": _require_nonempty_string(mapping["reason"], f"{label}.reason")}

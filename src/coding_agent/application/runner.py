@@ -10,7 +10,7 @@ from coding_agent.agent.controller import TaskReport
 from coding_agent.agent.termination import TerminationReason
 from coding_agent.cancellation import CancellationToken
 from coding_agent.interaction.broker import InteractionBroker
-from coding_agent.models.types import Message, MessageRole, _require_nonempty_string
+from coding_agent.models.types import AgentPhase, Message, MessageRole, _require_nonempty_string
 from coding_agent.observability.live_bus import LiveEventBus
 from coding_agent.persistence.journal import PersistenceError, SessionEventKind
 from coding_agent.persistence.recorder import JournalSessionRecorder
@@ -30,6 +30,8 @@ class _Controller(Protocol):
     def bind_cancellation_token(self, token: CancellationToken) -> None: ...
 
     def run_task(self, task: str) -> TaskReport: ...
+
+    def request_context_compaction(self) -> None: ...
 
 
 class ApplicationRunner:
@@ -98,6 +100,11 @@ class ApplicationRunner:
                 raise RunnerClosedError("application runner is closed")
             if self._worker is not None:
                 raise RunnerBusyError("an active task is already running")
+            if self.interaction_broker.pending_request is not None:
+                try:
+                    self.interaction_broker.discard_orphaned_pending()
+                except ValueError:
+                    pass
             self.session_store.ensure_title(self.state.session_id, task)
             self.session_store.append_event(
                 self.state.session_id,
@@ -129,6 +136,36 @@ class ApplicationRunner:
             except ValueError:
                 pass
         return True
+
+    def request_context_compaction(self) -> bool:
+        with self._condition:
+            active = self._worker is not None
+        if not active:
+            return False
+        request = getattr(self.controller, "request_context_compaction", None)
+        if not callable(request):
+            return False
+        request()
+        return True
+
+    def abandon_interrupted_task(self) -> None:
+        with self._condition:
+            if self._worker is not None:
+                raise RunnerBusyError("cannot end an interrupted task while work is running")
+        if self.state.active_task_start_index is None:
+            return
+        self.state.active_task_start_index = None
+        self.state.active_checkpoint = None
+        self.state.current_plan.clear()
+        self.state.phase = AgentPhase.INITIALIZING
+        self.state.iteration_count = 0
+        self.state.consecutive_error_count = 0
+        self.session_store.append_event(
+            self.state.session_id,
+            SessionEventKind.TASK_TERMINATED,
+            {"reason": "user_abandoned", "resumable": False},
+        )
+        self.session_store.snapshot(self.state)
 
     def wait(self, timeout: float | None = None) -> TaskReport:
         with self._condition:
@@ -172,7 +209,10 @@ class ApplicationRunner:
             self.session_store.append_event(
                 self.state.session_id,
                 SessionEventKind.TASK_TERMINATED,
-                {"reason": report.stop_reason.value},
+                {
+                    "reason": report.stop_reason.value,
+                    "resumable": self.state.active_task_start_index is not None,
+                },
             )
             self.session_store.snapshot(
                 self.state,

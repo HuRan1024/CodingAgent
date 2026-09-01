@@ -12,6 +12,7 @@ from coding_agent.persistence.journal import (
     SessionEventKind,
     SessionJournal,
 )
+from coding_agent.session import ActiveTaskCheckpoint
 from coding_agent.tools.base import ToolResult
 
 
@@ -25,6 +26,8 @@ class SessionRecorder(Protocol):
     def record_plan(self, items: Sequence[PlanItem]) -> None: ...
 
     def record_tool_result(self, result: ToolResult) -> None: ...
+
+    def record_context_checkpoint(self, checkpoint: ActiveTaskCheckpoint) -> None: ...
 
 
 class JournalSessionRecorder:
@@ -56,6 +59,14 @@ class JournalSessionRecorder:
         self._append(
             SessionEventKind.TOOL_RESULT,
             {"result": result.to_dict()},
+        )
+
+    def record_context_checkpoint(self, checkpoint: ActiveTaskCheckpoint) -> None:
+        if not isinstance(checkpoint, ActiveTaskCheckpoint):
+            raise TypeError("checkpoint must be ActiveTaskCheckpoint")
+        self._append(
+            SessionEventKind.CONTEXT_CHECKPOINT,
+            {"checkpoint": checkpoint.to_dict()},
         )
 
     def _append(self, kind: SessionEventKind, data: dict) -> None:
