@@ -92,7 +92,11 @@ class _TimelineHistory(Vertical):
             with _TimelineEntry(classes="timeline-entry"):
                 if isinstance(entry, ToolActivityGroup):
                     yield Collapsible(
-                        Static(entry.details or "暂无可显示的活动摘要。", classes="tool-details"),
+                        Static(
+                            entry.details or "暂无可显示的活动摘要。",
+                            classes="tool-details",
+                            markup=False,
+                        ),
                         title=entry.title,
                         collapsed=not entry.expanded,
                         id=f"tool-{_safe_id(entry.key)}",

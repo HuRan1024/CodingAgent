@@ -33,6 +33,8 @@ class _Controller(Protocol):
 
     def request_context_compaction(self) -> None: ...
 
+    def compact_context_now(self) -> bool: ...
+
 
 class ApplicationRunner:
     """Own one session worker, cancellation token, broker, and live event bus."""
@@ -140,13 +142,20 @@ class ApplicationRunner:
     def request_context_compaction(self) -> bool:
         with self._condition:
             active = self._worker is not None
-        if not active:
-            return False
-        request = getattr(self.controller, "request_context_compaction", None)
-        if not callable(request):
-            return False
-        request()
-        return True
+        if active:
+            request = getattr(self.controller, "request_context_compaction", None)
+            if not callable(request):
+                return False
+            request()
+            return True
+        compact_now = getattr(self.controller, "compact_context_now", None)
+        if callable(compact_now) and compact_now() is True:
+            self.session_store.snapshot(
+                self.state,
+                pending_interaction=self.interaction_broker.pending_request,
+            )
+            return True
+        return self.session_store.compact_completed_context(self.state)
 
     def abandon_interrupted_task(self) -> None:
         with self._condition:

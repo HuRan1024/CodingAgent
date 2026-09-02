@@ -282,14 +282,14 @@ class CodingAgentTui(App[int]):
     }
 
     #resume-surface {
-        max-height: 7;
+        max-height: 8;
     }
 
     #resume-task {
         width: 24;
         min-width: 18;
-        height: 2;
-        min-height: 2;
+        height: 3;
+        min-height: 3;
         margin-top: 1;
         color: $text;
         background: $surface;
@@ -304,8 +304,9 @@ class CodingAgentTui(App[int]):
     #end-resume-task {
         width: 24;
         min-width: 18;
-        height: 2;
-        min-height: 2;
+        height: 3;
+        min-height: 3;
+        margin-top: 1;
         margin-left: 1;
         color: $text-muted;
         background: $surface;
@@ -313,8 +314,7 @@ class CodingAgentTui(App[int]):
     }
 
     #interaction-summary {
-        max-height: 7;
-        overflow-y: auto;
+        height: auto;
     }
 
     #interaction-response {

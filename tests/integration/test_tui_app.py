@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from pathlib import Path
 from unittest.mock import patch
@@ -17,10 +18,11 @@ from coding_agent.commands import SLASH_COMMANDS
 from coding_agent.interaction.broker import InteractionBroker
 from coding_agent.interaction.types import InteractionKind, InteractionRequest, PermissionMode
 from coding_agent.models.streaming import text_delta
-from coding_agent.models.types import AgentPhase, Message, MessageRole
+from coding_agent.models.types import AgentPhase, Message, MessageRole, ToolCall
 from coding_agent.observability.events import AgentEvent, EventKind
 from coding_agent.persistence.store import SessionStore
 from coding_agent.session import ActiveTaskCheckpoint, SessionState
+from coding_agent.tools.base import ToolResult
 from coding_agent.ui.tui.app import CodingAgentTui
 from coding_agent.ui.tui.screens import SessionPickerScreen
 from coding_agent.ui.tui.view_model import (
@@ -40,10 +42,14 @@ from coding_agent.ui.tui.widgets import (
 class ImmediateController:
     event_sink = None
 
+    def __init__(self) -> None:
+        self.tasks: list[str] = []
+
     def bind_cancellation_token(self, token: CancellationToken) -> None:
         self.token = token
 
     def run_task(self, task: str) -> TaskReport:
+        self.tasks.append(task)
         assert self.event_sink is not None
         self.event_sink.emit(AgentEvent.now(EventKind.TASK_STARTED, session_id=None))
         self.event_sink.emit(
@@ -149,11 +155,14 @@ class PlanApprovalController:
             kind=InteractionKind.PLAN_APPROVAL,
             body=(
                 "计划版本：1\n是否批准以下计划？\n"
-                "1. 检查工作区并确认现状\n"
-                "2. 实现游戏核心逻辑\n"
-                "3. 编写页面和键盘交互\n"
-                "4. 运行定向验证\n"
-                "5. 汇总结果与限制"
+                "1. 新建 danmaku-dodge 项目目录并搭建 HTML、CSS 与 JavaScript 工程骨架\n"
+                "2. 实现玩家移动、碰撞检测、生命值和分数统计等游戏核心状态\n"
+                "3. 实现多种弹幕生成模式、难度递增规则和可预测的刷新循环\n"
+                "4. 编写开始、暂停、重新开始以及键盘和触屏交互界面\n"
+                "5. 完善视觉层级、动画反馈、响应式布局和无障碍提示\n"
+                "6. 增加本地最高分、设置保存以及静音选项\n"
+                "7. 运行脚本语法、页面结构和关键游戏流程的定向验证\n"
+                "8. 最终验收：确认弹幕躲避游戏完整可运行并汇总已知限制"
             ),
             options=["approve", "modify", "deny", "cancel"],
         )
@@ -263,7 +272,8 @@ async def _check_interrupted_session_offers_one_click_resume(tmp_path: Path) -> 
         compaction_count=1,
         next_action="继续实现游戏逻辑",
     )
-    app = _app(store, state, [ImmediateController()])
+    controller = ImmediateController()
+    app = _app(store, state, [controller])
 
     async with app.run_test(size=(120, 38)) as pilot:
         assert app.bottom_surface_mode is BottomSurfaceMode.RESUME
@@ -272,10 +282,14 @@ async def _check_interrupted_session_offers_one_click_resume(tmp_path: Path) -> 
         resume_button.scroll_visible()
         await pilot.pause()
         assert resume_button.region.height > 0, resume_button.region
+        assert resume_button.content_region.height > 0, resume_button.content_region
         assert resume_button.region.y < 38, resume_button.region
-        resume_button.press()
-        await pilot.pause()
+        end_button = app.query_one("#end-resume-task", Button)
+        assert end_button.content_region.height > 0, end_button.content_region
+        assert await pilot.click("#resume-task") is True
+        await pilot.pause(0.2)
         assert app.bottom_surface_mode is BottomSurfaceMode.NONE
+        assert controller.tasks == ["继续"]
         assert any(
             item.body == "继续"
             for item in app.workbench_state.timeline
@@ -564,6 +578,91 @@ def test_ask_user_shows_options_and_enter_submits_custom_response(
     asyncio.run(_check_ask_user_options_and_enter_response(tmp_path))
 
 
+async def _check_restored_ask_user_prompt_is_visible_after_colon(tmp_path: Path) -> None:
+    store, state = _store(tmp_path)
+    state.messages.append(
+        Message(
+            role=MessageRole.ASSISTANT,
+            content="好的，再确认一下功能范围：",
+            tool_calls=[
+                ToolCall(
+                    id="ask-1",
+                    name="ask_user",
+                    arguments={
+                        "question": "你希望包含哪些功能？",
+                        "options": ["基础版", "完整版"],
+                    },
+                )
+            ],
+        )
+    )
+    app = _app(store, state)
+
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.pause()
+        message = app.query_one(".assistant-message Markdown", Markdown)
+        assert message.source == ("好的，再确认一下功能范围：\n\n你希望包含哪些功能？")
+
+
+def test_restored_ask_user_prompt_remains_visible_in_assistant_message(
+    tmp_path: Path,
+) -> None:
+    asyncio.run(_check_restored_ask_user_prompt_is_visible_after_colon(tmp_path))
+
+
+async def _check_restored_finish_report_is_visible_after_colon(tmp_path: Path) -> None:
+    store, state = _store(tmp_path)
+    state.messages.extend(
+        [
+            Message(
+                role=MessageRole.ASSISTANT,
+                content="任务总结：",
+                tool_calls=[
+                    ToolCall(
+                        id="finish-1",
+                        name="finish_task",
+                        arguments={
+                            "summary": "已完成网页游戏。",
+                            "verification": "定向测试通过。",
+                            "limitations": "未运行全量测试。",
+                        },
+                    )
+                ],
+            ),
+            Message(
+                role=MessageRole.TOOL,
+                tool_call_id="finish-1",
+                content=json.dumps(
+                    ToolResult(
+                        call_id="finish-1",
+                        tool_name="finish_task",
+                        success=True,
+                        data={
+                            "summary": "已完成网页游戏。",
+                            "verification": "定向测试通过。",
+                            "limitations": "未运行全量测试。",
+                        },
+                    ).to_dict()
+                ),
+            ),
+        ]
+    )
+    app = _app(store, state)
+
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.pause()
+        message = app.query_one(".assistant-message Markdown", Markdown)
+        assert message.source == (
+            "任务总结：\n\n已完成网页游戏。\n\n验证：定向测试通过。\n限制：未运行全量测试。"
+        )
+
+
+def test_restored_finish_report_remains_visible_in_assistant_message(
+    tmp_path: Path,
+) -> None:
+    asyncio.run(_check_restored_finish_report_is_visible_after_colon(tmp_path))
+
+
 async def _check_plan_approval_actions_stay_visible(tmp_path: Path) -> None:
     store, state = _store(tmp_path)
     app = _app(store, state, [PlanApprovalController])
@@ -576,15 +675,21 @@ async def _check_plan_approval_actions_stay_visible(tmp_path: Path) -> None:
         await pilot.pause(0.15)
 
         panel = app.query_one("#interaction-panel")
+        summary = app.query_one("#interaction-summary", Static)
         approve = app.query_one("#choice-approve", Button)
         modify = app.query_one("#choice-modify", Button)
         assert panel.display is True
         assert app.query_one("#interaction-response").display is False
+        assert "8. 最终验收" in str(summary.render())
+        assert summary.region.height > 7
         assert "批准计划" in str(approve.render())
         assert "拒绝该计划，输入其他要求" in str(modify.render())
         assert len(app.query("#choice-deny")) == 0
         assert len(app.query("#choice-cancel")) == 0
         assert approve.region.width < panel.region.width
+
+        approve.scroll_visible(animate=False)
+        await pilot.pause()
         assert approve.region.bottom <= panel.region.bottom
 
         await pilot.click("#choice-approve")

@@ -17,9 +17,11 @@ from coding_agent.cancellation import CancellationToken
 from coding_agent.interaction.broker import InteractionBroker
 from coding_agent.interaction.types import InteractionKind, InteractionRequest
 from coding_agent.models.streaming import text_delta
+from coding_agent.models.types import Message, MessageRole
 from coding_agent.observability.events import AgentEvent, EventKind
 from coding_agent.persistence.journal import SessionEventKind
 from coding_agent.persistence.store import SessionRecoveryStatus, SessionStore
+from coding_agent.session import TaskSummary
 
 
 class BlockingController:
@@ -59,6 +61,16 @@ class ImmediateController:
             iterations=1,
             final_text=f"response: {task}",
         )
+
+
+class CompactingController(ImmediateController):
+    def __init__(self) -> None:
+        super().__init__()
+        self.immediate_compactions = 0
+
+    def compact_context_now(self) -> bool:
+        self.immediate_compactions += 1
+        return True
 
 
 class EventController(ImmediateController):
@@ -175,6 +187,42 @@ def test_runner_discards_orphaned_recovered_interaction_before_new_task(
     events = store.journal(recovery.state.session_id).read_valid()
     assert events[0].kind is SessionEventKind.INTERACTION_DECISION
     assert events[0].data["decision"]["choice"] == "cancel"
+
+
+def test_runner_compacts_interrupted_context_while_idle(tmp_path: Path) -> None:
+    controller = CompactingController()
+    runner, _ = _runner(tmp_path, controller)
+    runner.state.active_task_start_index = 0
+
+    compacted = runner.request_context_compaction()
+
+    assert compacted is True
+    assert controller.immediate_compactions == 1
+    assert runner.busy is False
+
+
+def test_runner_compacts_completed_context_while_idle_and_keeps_summaries(
+    tmp_path: Path,
+) -> None:
+    runner, store = _runner(tmp_path, ImmediateController())
+    runner.state.messages.extend(
+        [
+            Message(role=MessageRole.USER, content="完成第一个任务"),
+            Message(role=MessageRole.ASSISTANT, content="已经完成"),
+        ]
+    )
+    runner.state.task_summaries.append(
+        TaskSummary(user_request="完成第一个任务", result="已经完成")
+    )
+
+    compacted = runner.request_context_compaction()
+
+    assert compacted is True
+    assert runner.state.messages == []
+    assert len(runner.state.task_summaries) == 1
+    recovered = store.resume(runner.state.session_id).state
+    assert recovered.messages == []
+    assert recovered.task_summaries == runner.state.task_summaries
 
 
 def test_close_cancels_active_task_and_waits_for_worker(tmp_path: Path) -> None:

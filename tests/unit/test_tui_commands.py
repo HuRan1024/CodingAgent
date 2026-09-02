@@ -1,5 +1,5 @@
 from coding_agent.commands import filter_commands, render_plain_help
-from coding_agent.presentation import format_tool_call_summary
+from coding_agent.presentation import format_interaction_prompt, format_tool_call_summary
 
 
 def test_slash_commands_filter_in_stable_order_with_bilingual_descriptions() -> None:
@@ -39,3 +39,10 @@ def test_tool_call_summary_exposes_safe_targets_but_not_content_or_commands() ->
         )
         == "运行命令"
     )
+
+
+def test_ask_user_prompt_preserves_complete_user_visible_question() -> None:
+    question = "你希望包含哪些功能，包括键盘控制、触屏滑动、最高分保存和响应式布局？"
+
+    assert format_interaction_prompt("ask_user", {"question": question}) == question
+    assert format_interaction_prompt("run_command", {"command": "pytest -q"}) == ""

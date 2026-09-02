@@ -267,6 +267,19 @@ class SessionStore:
         state.clear_context()
         self.snapshot(state)
 
+    def compact_completed_context(self, state: SessionState) -> bool:
+        self._validate_state(state)
+        if state.active_task_start_index is not None or not state.messages:
+            return False
+        self.append_event(
+            state.session_id,
+            SessionEventKind.CONTEXT_BOUNDARY,
+            {"reason": "user_compact"},
+        )
+        state.compact_completed_context()
+        self.snapshot(state)
+        return True
+
     def journal(self, session_id: str) -> SessionJournal:
         directory = self.session_directory(session_id)
         if not directory.is_dir():
@@ -405,7 +418,10 @@ def _replay_event(
         if pending is not None and pending.request_id == decision.request_id:
             pending = None
     elif event.kind is SessionEventKind.CONTEXT_BOUNDARY:
-        state.clear_context()
+        if event.data.get("reason") == "user_compact":
+            state.compact_completed_context()
+        else:
+            state.clear_context()
     elif event.kind is SessionEventKind.CONTEXT_CHECKPOINT:
         checkpoint = ActiveTaskCheckpoint.from_dict(event.data["checkpoint"])
         state.active_checkpoint = checkpoint

@@ -6,12 +6,12 @@
 - 用途：为用户和新的 AI 会话提供唯一、最新的实施状态与交接信息
 - 适用范围：当前分支、已完成工作、验证记录、风险和下一步
 - 当前状态：活动文档
-- 最后更新时间：2026-09-01
+- 最后更新时间：2026-09-02
 - 权威内容：实际进度；计划安排以 `docs/ROADMAP.md` 为准
 
 ## 当前里程碑
 
-迭代一 Task 1 至 Task 8 和迭代二 Task 9 至 Task 15 已完成实现并纳入本地提交。Task 15 的全面离线门禁已通过。提交后针对真实 DeepSeek `Model error` 的 P0 诊断确认：SDK 会合法产生只包含空白字符的文本、reasoning 或工具参数增量，核心事件类型错误地用 `strip()` 将其判为空；同时模型可见的 `update_plan` 契约没有完整说明严格状态迁移。两项最小修复已通过单元回归、13 轮真实生产 Agent 闭环和正式 plain CLI E2E。此后 Textual TUI 已在未改变 Agent 循环、权限和持久化 Schema 的前提下完成居中单栏重构；当前这些修改均尚未提交。其余两个迁移后 Agent E2E 尚未复跑，干净环境安装复核、真实 Linux 终端 TUI、视频、最终 `README.txt` 和 ZIP 仍属于后续最终交付阶段。
+迭代一 Task 1 至 Task 8 和迭代二 Task 9 至 Task 15 已完成实现并纳入本地提交。Task 15 的全面离线门禁已通过。提交后针对真实 DeepSeek `Model error` 的 P0 诊断确认：SDK 会合法产生只包含空白字符的文本、reasoning 或工具参数增量，核心事件类型错误地用 `strip()` 将其判为空；同时模型可见的 `update_plan` 契约没有完整说明严格状态迁移。两项最小修复已通过单元回归、13 轮真实生产 Agent 闭环和正式 plain CLI E2E。此后 Textual TUI 居中单栏重构和长任务上下文增强已纳入本地提交；本轮空闲压缩、恢复按钮、命令详情与 `ask_user` 历史正文修复尚未提交。其余两个迁移后 Agent E2E 尚未复跑，干净环境安装复核、真实 Linux 终端 TUI、视频、最终 `README.txt` 和 ZIP 仍属于后续最终交付阶段。
 
 ## 当前仓库状态
 
@@ -116,6 +116,7 @@
 - TUI 第三轮快速修正改用 Textual anchor 生命周期记录底部跟随，避免控件重组期间瞬时 `is_vertical_scroll_end=false` 误弹“有新内容”；运行中先解析标记为可用的 slash 命令，使 `/plan` 能稳定展开而不被 busy 守卫吞掉。初始空状态、标题和 Composer placeholder 提升为高对比文本，底部 Surface 最大高度改为视口比例，真实长计划审批可持续显示正文及四个中文动作。
 - TUI 第四轮快速修正将 slash 建议改为保留全部匹配项的 Textual `OptionList`，方向键移动高亮时自动滚动，不再只能访问前五至六项。规划提问建议改为带编号、标题和完整说明的纵向卡片，建议区独立滚动，普通选项外只保留“输入其他要求”。时间线动态条目增加稳定根容器，应用入口同时拒绝已经脱离 DOM 的 MouseDown 命中目标，覆盖内部 `Markdown` 子控件在重组后父节点为空的 Textual 8.2.8 崩溃。
 - TUI 与 plain CLI 不再展示模型原始 reasoning，只显示一次固定中文“正在分析任务与下一步操作…”状态，避免内部思考文本突然切换为英文。默认最大模型轮次从 20 提高到 60，本机 `.env` 已同步生效；达到轮次、连续错误或总时限时，TUI 会给出中文暂停原因和“继续”提示，不再静默表现为中断。
+- TUI 不再把“助手正文以冒号结尾、随后调用 `ask_user`”显示成疑似截断消息：Controller 工具开始事件携带完整且明确面向用户的问题文本，实时 reducer 会把问题接回同一助手卡片；恢复历史时从持久化 assistant 工具参数重建相同正文。`finish_task` 仅在实际成功的 ToolResult 返回后，把 summary、verification 和非空 limitations 接回同一助手卡片；被拒绝的完成声明不会展示。控制工具 JSON 和内部调用详情仍保持隐藏，底部选项 Surface 行为不变。
 - 恢复上下文现优先预留最多 8,000 字符给压缩任务摘要，始终优先保留原始任务与最近两次摘要，不再因 read/search 完整结果使约 23KB 的摘要整体被预算丢弃。明确输入“继续/接着/continue/resume”时，Controller 会从持久工具结果核验当前计划确已批准且结构未变化；满足条件后恢复执行态和询问权限模式，否则仍安全回到规划审批。
 - Task 14 已让 TUI 与 plain CLI 共用 `SessionStore`、`ApplicationRunner`、`LiveEventBus` 和 `InteractionBroker`，没有把 Textual 控件写入 Controller、Provider、工具、持久化事件或领域状态，也没有实现多会话并发运行、主题编辑器或 Task 15 能力。
 - Task 15 已新增五个确定性离线集成场景：完整 Plan 批准—修改—失败验证—修复—成功验证—完成—恢复闭环、流中断恢复、工具结果持久化歧义、同项目多会话/临时权限隔离，以及简洁 `/plan`、`/context` 输出。
@@ -131,6 +132,7 @@
 - 默认任务总超时已取消；`CODING_AGENT_TASK_TIMEOUT` 只有显式正数才启用，0 或留空表示不限时。60 个模型轮次现在是滚动执行周期而非任务硬上限：周期边界保存检查点、压缩旧交互并自动续跑，报告和界面使用累计轮次。连续错误或重复动作在动态上下文路径第一次达到阈值会执行一次安全恢复，再次达到才停止；连续两个周期无可靠进展会停止，避免无限空转。
 - `ActiveTaskCheckpoint` 与 `context_checkpoint` journal 事件已保存原始需求、Plan/批准签名、周期计数、修改文件、验证证据、最近错误、已完成调用和受限语义摘要。异常或取消结束不再清除活动任务；journal 回放保留 `resumable=true` 的检查点。用户重新打开会话不会触发 API，TUI 通过“继续中断任务”或“结束该任务”明确决定；继续时排除中断前旧 assistant 正文并恢复证据，输入新任务则结束旧检查点而不重复生成摘要。
 - `/context` 现展示模型窗口、最大输出、有效输入、估算/实际 Token、压缩阈值、压缩次数、执行周期和累计轮次；运行中 `/compact` 会在下一安全边界请求混合压缩。`.env.example` 已记录所有长任务预算参数，系统语言约束继续要求中文任务的回复、计划、问题、选项和摘要保持中文。
+- `/compact` 现同时支持三种状态：运行中仍延迟到下一安全边界；错误中断后空闲时立即生成不调用模型的确定性检查点；正常任务完成后空闲时删除详细消息但保留 `TaskSummary`，并把压缩边界写入 journal 与 snapshot。恢复确认按钮使用三行有效内容区，中文标签可见且真实点击会提交“继续”；工具活动折叠标题仍保持简洁，展开 `run_command` 时显示实际执行命令与退出码。
 
 ## 尚未完成
 
@@ -139,6 +141,10 @@
 
 ## 最近验证
 
+- `finish_task` 总结回填的两个 TDD 节点首先得到 `2 failed, 9 passed in 2.51s`，证明实时事件和恢复历史都会只留下“任务总结：”；最小 reducer 修复后为 `11 passed in 1.09s`。Textual Pilot 直接断言恢复 Markdown 卡片显示 summary、验证和限制，结果为 `1 passed in 5.91s`；最终 TUI reducer 与完整 Pilot 两个文件为 `29 passed in 22.80s`，Ruff 与格式检查通过，`compileall` 退出码为 0。本轮未联网、未调用真实 API。
+- `ask_user` 冒号后正文恢复的两个 TDD 节点首先得到 `2 failed, 6 passed in 2.76s`，真实证明实时 reducer 和会话回填都只保留冒号前 assistant 文本；最小修复后同一文件为 `8 passed in 1.04s`。Textual Pilot 进一步验证恢复后的 Markdown 卡片含完整问题且现有选项/Enter 交互不回退，结果为 `2 passed in 9.18s`。格式化后的最终受影响集合为 `30 passed in 23.21s`，6 个文件 Ruff 为 `All checks passed!`、格式检查为 `6 files already formatted`，`compileall` 退出码为 0；本轮仅只读检查用户本地会话状态，没有联网或调用真实 API。
+- 空闲压缩、恢复按钮和命令详情 TDD RED：首批五个节点得到 `5 failed in 22.11s`，分别证明 runner 空闲时拒绝压缩、恢复按钮 `content_region.height=0`、实时与恢复工具组均丢失命令，以及 Controller 工具开始事件未携带 invocation；最小修复后为 `5 passed in 10.64s`。随后正常完成态空闲压缩节点先得到 `1 failed in 5.76s`，增加保留 `TaskSummary` 的持久压缩边界后，运行中/中断空闲/完成空闲与两项 TUI 修复共 `6 passed in 10.33s`。
+- 本轮最终离线回归运行 application runner、session store/journal/types、命令与 TUI 状态、Agent loop 和完整 TUI Pilot 八个受影响文件，结果为 `115 passed in 27.74s`；12 个受影响文件 Ruff 为 `All checks passed!`，格式检查为 `12 files already formatted`，compileall 和 `git diff --check` 退出码为 0。本轮未联网、未调用真实 API，也未运行全量 pytest 或覆盖率。
 - 长任务增强按定向 TDD 观察到以下 RED：默认 `TerminationPolicy` 仍在 300 秒停止；动态上下文达到周期轮数仍返回 `max_iterations`；模型失败会清空活动任务；输入“继续”会丢弃检查点语义；`TASK_TERMINATED` 不接受 resumable 字段。最小实现后，默认/显式超时、旧硬上限兼容、滚动周期、检查点恢复和 journal 回放关键节点为 `5 passed`、`2 passed`、`1 passed`；TUI 恢复按钮节点为 `1 passed in 5.84s`。
 - `compileall -q src/coding_agent` 已通过。context、store、termination、Agent loop 和 TUI 五个受影响文件首次联合为 `101 passed, 2 failed`，两项失败分别是旧英文 Plan 文案断言和失败任务摘要兼容；修正后第二次为 `102 passed, 1 failed`，剩余问题是取消后直接启动新任务重复摘要，最小修复的三个中断/恢复节点为 `3 passed in 1.22s`。最终模型能力、Provider、上下文、journal/store、终止、runner、Agent loop 和 TUI 共 10 个受影响测试文件为 `158 passed in 23.94s`；受影响 Python 文件 Ruff 为 `All checks passed!`，`compileall` 和 `git diff --check` 退出码为 0。该离线联合回归未调用真实 API；后续真实代表节点见下文，完整全量 pytest 与覆盖率仍未重跑。
 - 安全恢复和无进展保护新增两个定向节点，结果为 `2 passed in 1.34s`；格式化后滚动周期、一次恢复、无进展停止和两类检查点恢复共 5 个关键节点为 `5 passed in 1.41s`。Ruff 最终仍为 `All checks passed!`，4 个核心文件 `ruff format --check` 为 `4 files already formatted`。
@@ -300,6 +306,8 @@
 - Task 14 Pilot TDD RED：首次因 `coding_agent.ui.tui.app` 不存在收集失败；实现后先发现环境没有异步 pytest 插件，改用标准库驱动而未安装额外依赖。后续行为测试真实暴露 reasoning 未折叠、关闭时 worker 未取消、初始会话选择取消留下无 runner 状态，以及权限弹层对不存在响应框调用 `.first()` 的异常；对应最小实现后均转绿。
 - Task 14 最终 WSL Python 3.11 定向验证拆为四个独立小批次，退出码均为 0：reducer、CLI 选择和三个 CLI 启动节点 `14 passed in 1.62s`；布局、窄面板 action 和会话选择 `4 passed in 4.24s`；流式时间线、折叠与权限拒绝 `3 passed in 5.04s`；Plan/ask、安全关闭与 Ctrl+C `3 passed in 6.42s`，合计 24 个通过节点。
 - Task 14 Ruff：对 `src/coding_agent/cli.py`、全部新增 `src/coding_agent/ui`、两个新增单元测试和两个受影响集成测试运行 WSL `.venv/bin/python -m ruff check`，退出码为 0，结果为 `All checks passed!`；`ruff format --check` 退出码为 0，结果为 `11 files already formatted`；`git diff --check` 退出码为 0，仅有本机 LF 转 CRLF 提示。
+- TUI 长计划审阅修复 TDD RED：8 步长计划请求中的第 8 步仍完整存在，但 `#interaction-summary` 的实际布局高度被 `max-height: 7` 固定为 7 行，定向 Pilot 测试得到 `1 failed`，确认是展示层裁切而非计划数据截断。
+- 移除计划正文自身的高度上限后，由外层审批 Surface 统一滚动；同一定向测试为 `1 passed in 6.46s`，可滚动到批准按钮并完成点击。受影响的 `tests/integration/test_tui_app.py` 回归结果为 `18 passed in 22.34s`；两份受影响 Python 文件的 Ruff 为 `All checks passed!`、格式检查为 `2 files already formatted`、compileall 和 `git diff --check` 退出码均为 0。本轮未调用真实 API。
 
 ## 尚未运行的较重测试
 

@@ -314,6 +314,20 @@ class SessionState:
         self.execution_cycle = 1
         self.cumulative_iteration_count = 0
 
+    def compact_completed_context(self) -> None:
+        """Drop completed-task message detail while retaining durable task summaries."""
+        if self.active_task_start_index is not None:
+            raise ValueError("cannot compact completed context while a task is active")
+        self.messages.clear()
+        self.current_plan.clear()
+        self.phase = AgentPhase.INITIALIZING
+        self.iteration_count = 0
+        self.consecutive_error_count = 0
+        self.context_statistics.clear()
+        self.active_checkpoint = None
+        self.execution_cycle = 1
+        self.cumulative_iteration_count = 0
+
     def to_dict(self) -> dict[str, JsonValue]:
         return {
             "session_id": self.session_id,

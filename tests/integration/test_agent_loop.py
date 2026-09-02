@@ -570,6 +570,7 @@ def test_agent_finishes_after_completed_plan_and_successful_verification(
     tmp_path,
 ) -> None:
     verification_tool = VerificationCommandTool()
+    event_sink = RecordingEventSink()
     controller, provider, _, state = _controller(
         tmp_path,
         [
@@ -609,6 +610,7 @@ def test_agent_finishes_after_completed_plan_and_successful_verification(
             ),
         ],
         extra_tools=(verification_tool,),
+        event_sink=event_sink,
     )
 
     report = controller.run_task("implement")
@@ -618,6 +620,13 @@ def test_agent_finishes_after_completed_plan_and_successful_verification(
     assert report.summary == "Implemented the requested behavior"
     assert report.verification == "Focused test passed"
     assert report.limitations == "Full suite not run"
+    command_started = next(
+        event
+        for event in event_sink.events
+        if event["kind"] == EventKind.TOOL_CALL_STARTED.value
+        and event["data"]["tool_name"] == "run_command"
+    )
+    assert command_started["data"]["invocation"] == "$ pytest -q"
     assert report.iterations == 4
     assert verification_tool.commands == ["pytest -q"]
     assert len(provider.requests) == 4

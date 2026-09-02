@@ -28,7 +28,11 @@ from coding_agent.observability.events import (
 from coding_agent.permissions.gate import PermissionAction, PermissionGate
 from coding_agent.persistence.recorder import SessionRecorder, SessionRecordingError
 from coding_agent.planning.manager import PlanManager
-from coding_agent.presentation import format_tool_call_summary
+from coding_agent.presentation import (
+    format_interaction_prompt,
+    format_tool_call_invocation,
+    format_tool_call_summary,
+)
 from coding_agent.session import ActiveTaskCheckpoint, SessionState, TaskSummary
 from coding_agent.tools.base import ToolError, ToolResult
 from coding_agent.tools.control import (
@@ -134,6 +138,17 @@ class AgentController:
 
     def request_context_compaction(self) -> None:
         self._manual_compaction_requested = True
+
+    def compact_context_now(self) -> bool:
+        """Compact an interrupted task while no worker is mutating its state."""
+        if self.state.active_task_start_index is None:
+            return False
+        self._manual_compaction_requested = False
+        self._compact_active_context(
+            self.conversation_manager.build(self.state).messages,
+            generate_semantic=False,
+        )
+        return True
 
     def bind_cancellation_token(self, token: CancellationToken) -> None:
         if not isinstance(token, CancellationToken):
@@ -407,6 +422,11 @@ class AgentController:
                         "call_id": call.id,
                         "tool_name": call.name,
                         "summary": format_tool_call_summary(call.name, call.arguments),
+                        "invocation": format_tool_call_invocation(call.name, call.arguments),
+                        "interaction_prompt": format_interaction_prompt(
+                            call.name,
+                            call.arguments,
+                        ),
                     },
                 )
                 result = self._execute_call(call)
@@ -458,7 +478,12 @@ class AgentController:
             if decision.should_stop:
                 return self._terminate(decision)
 
-    def _compact_active_context(self, context: list[Message]) -> None:
+    def _compact_active_context(
+        self,
+        context: list[Message],
+        *,
+        generate_semantic: bool = True,
+    ) -> None:
         self._emit(
             EventKind.CONTEXT_COMPACTION_STARTED,
             {
@@ -466,7 +491,20 @@ class AgentController:
                 "iteration": self.state.iteration_count,
             },
         )
-        semantic = self._semantic_checkpoint(context)
+        previous = self.state.active_checkpoint
+        semantic = (
+            self._semantic_checkpoint(context)
+            if generate_semantic
+            else (
+                None
+                if previous is None
+                else {
+                    "design_decisions": previous.design_decisions,
+                    "pending_items": previous.pending_items,
+                    "next_action": previous.next_action,
+                }
+            )
+        )
         target = self.state.context_statistics.get("compact_target_tokens")
         checkpoint = self.context_compactor.compact(
             self.state,

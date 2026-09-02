@@ -13,7 +13,12 @@ from coding_agent.interaction.types import InteractionRequest
 from coding_agent.models.streaming import ModelStreamEventKind
 from coding_agent.models.types import JsonValue, MessageRole
 from coding_agent.observability.events import AgentEvent, EventKind
-from coding_agent.presentation import format_model_retry, format_tool_call_summary
+from coding_agent.presentation import (
+    format_interaction_prompt,
+    format_model_retry,
+    format_tool_call_invocation,
+    format_tool_call_summary,
+)
 from coding_agent.session import SessionState
 from coding_agent.tools.base import ToolResult
 
@@ -45,6 +50,7 @@ class ToolActivityItem:
     call_id: str
     tool_name: str
     summary: str
+    invocation: str = ""
     status: str = "running"
     details: str = ""
 
@@ -89,11 +95,15 @@ class ToolActivityGroup:
     @property
     def details(self) -> str:
         icons = {"running": "◌", "succeeded": "✓", "failed": "×"}
-        return "\n".join(
-            f"{icons.get(item.status, '·')} {item.summary}"
-            + (f" · {item.details}" if item.details else "")
-            for item in self.items
-        )
+        lines: list[str] = []
+        for item in self.items:
+            line = f"{icons.get(item.status, '·')} {item.summary}"
+            if item.details:
+                line += f" · {item.details}"
+            if item.invocation:
+                line += f"\n  {item.invocation.replace(chr(10), chr(10) + '  ')}"
+            lines.append(line)
+        return "\n".join(lines)
 
 
 TimelineEntry = TimelineItem | ToolActivityGroup
@@ -156,6 +166,11 @@ def workbench_from_session(session: SessionState) -> WorkbenchState:
                         call_id=call.id,
                         tool_name=call.name,
                         summary=format_tool_call_summary(call.name, call.arguments),
+                        invocation=format_tool_call_invocation(call.name, call.arguments),
+                        interaction_prompt=format_interaction_prompt(
+                            call.name,
+                            call.arguments,
+                        ),
                     )
             continue
         if message.role is MessageRole.TOOL and message.content:
@@ -371,6 +386,8 @@ def _tool_started(state: WorkbenchState, event: AgentEvent) -> WorkbenchState:
     call_id = event.data.get("call_id")
     tool_name = event.data.get("tool_name")
     summary = event.data.get("summary")
+    invocation = event.data.get("invocation")
+    interaction_prompt = event.data.get("interaction_prompt")
     if not isinstance(call_id, str) or not isinstance(tool_name, str):
         return state
     return _tool_started_values(
@@ -378,6 +395,8 @@ def _tool_started(state: WorkbenchState, event: AgentEvent) -> WorkbenchState:
         call_id=call_id,
         tool_name=tool_name,
         summary=summary if isinstance(summary, str) and summary else tool_name,
+        invocation=invocation if isinstance(invocation, str) else "",
+        interaction_prompt=(interaction_prompt if isinstance(interaction_prompt, str) else ""),
     )
 
 
@@ -387,10 +406,19 @@ def _tool_started_values(
     call_id: str,
     tool_name: str,
     summary: str,
+    invocation: str = "",
+    interaction_prompt: str = "",
 ) -> WorkbenchState:
+    if tool_name == "ask_user":
+        return _append_interaction_prompt(state, interaction_prompt)
     if tool_name in _CONTROL_TOOLS:
         return state
-    activity = ToolActivityItem(call_id=call_id, tool_name=tool_name, summary=summary)
+    activity = ToolActivityItem(
+        call_id=call_id,
+        tool_name=tool_name,
+        summary=summary,
+        invocation=invocation,
+    )
     if state.active_tool_group_key is not None:
         entries: list[TimelineEntry] = []
         found = False
@@ -410,6 +438,24 @@ def _tool_started_values(
         active_tool_group_key=key,
         next_timeline_id=state.next_timeline_id + 1,
     )
+
+
+def _append_interaction_prompt(state: WorkbenchState, prompt: str) -> WorkbenchState:
+    normalized = prompt.strip()
+    if not normalized:
+        return state
+    if state.timeline and isinstance(state.timeline[-1], TimelineItem):
+        latest = state.timeline[-1]
+        if latest.kind is TimelineKind.ASSISTANT:
+            if normalized in latest.body:
+                return state
+            body = latest.body.rstrip()
+            body = f"{body}\n\n{normalized}" if body else normalized
+            return replace(
+                state,
+                timeline=(*state.timeline[:-1], replace(latest, body=body)),
+            )
+    return _append_assistant_message(state, normalized, "")
 
 
 def _tool_completed(state: WorkbenchState, event: AgentEvent) -> WorkbenchState:
@@ -438,6 +484,8 @@ def _tool_completed_values(
     metadata: object,
     result: object,
 ) -> WorkbenchState:
+    if tool_name == "finish_task":
+        return _append_finish_report(state, result) if success else state
     if tool_name in _CONTROL_TOOLS:
         return state
     result_mapping = result if isinstance(result, dict) else {}
@@ -497,6 +545,42 @@ def _tool_completed_values(
         metadata=metadata,
         result=result,
     )
+
+
+def _append_finish_report(state: WorkbenchState, result: object) -> WorkbenchState:
+    report = _finish_report_from_result(result)
+    if not report:
+        return state
+    if state.timeline and isinstance(state.timeline[-1], TimelineItem):
+        latest = state.timeline[-1]
+        if latest.kind is TimelineKind.ASSISTANT:
+            if report in latest.body:
+                return state
+            body = latest.body.rstrip()
+            body = f"{body}\n\n{report}" if body else report
+            return replace(
+                state,
+                timeline=(*state.timeline[:-1], replace(latest, body=body)),
+            )
+    return _append_assistant_message(state, report, "")
+
+
+def _finish_report_from_result(result: object) -> str:
+    result_mapping = result if isinstance(result, dict) else {}
+    data = result_mapping.get("data")
+    if not isinstance(data, dict):
+        return ""
+    summary = data.get("summary")
+    verification = data.get("verification")
+    limitations = data.get("limitations")
+    if not isinstance(summary, str) or not summary.strip():
+        return ""
+    if not isinstance(verification, str) or not verification.strip():
+        return ""
+    lines = [summary.strip(), "", f"验证：{verification.strip()}"]
+    if isinstance(limitations, str) and limitations.strip():
+        lines.append(f"限制：{limitations.strip()}")
+    return "\n".join(lines)
 
 
 def _tool_detail(

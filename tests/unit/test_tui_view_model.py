@@ -61,6 +61,109 @@ def test_stream_drafts_become_one_final_assistant_timeline_item() -> None:
     assert state.timeline[1].reasoning == "Inspect "
 
 
+def test_live_ask_user_prompt_completes_assistant_text_after_colon() -> None:
+    state = reduce_event(
+        WorkbenchState(),
+        _event(
+            EventKind.MODEL_STREAM_EVENT,
+            text_delta("好的，再确认一下功能范围：").to_dict(),
+        ),
+    )
+    state = reduce_event(
+        state,
+        _event(EventKind.MODEL_CALL_COMPLETED, {"finish_reason": "tool_calls"}),
+    )
+
+    state = reduce_event(
+        state,
+        _event(
+            EventKind.TOOL_CALL_STARTED,
+            {
+                "call_id": "ask-1",
+                "tool_name": "ask_user",
+                "summary": "询问用户",
+                "interaction_prompt": "你希望包含哪些功能？",
+            },
+        ),
+    )
+
+    assert len(state.timeline) == 1
+    assert state.timeline[0].kind is TimelineKind.ASSISTANT
+    assert state.timeline[0].body == ("好的，再确认一下功能范围：\n\n你希望包含哪些功能？")
+
+
+def test_successful_finish_task_completes_assistant_summary_after_colon() -> None:
+    state = reduce_event(
+        WorkbenchState(),
+        _event(EventKind.MODEL_STREAM_EVENT, text_delta("任务总结：").to_dict()),
+    )
+    state = reduce_event(
+        state,
+        _event(EventKind.MODEL_CALL_COMPLETED, {"finish_reason": "tool_calls"}),
+    )
+
+    state = reduce_event(
+        state,
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            {
+                "call_id": "finish-1",
+                "tool_name": "finish_task",
+                "success": True,
+                "error": None,
+                "metadata": {},
+                "result": {
+                    "data": {
+                        "summary": "已完成网页游戏。",
+                        "verification": "定向测试通过。",
+                        "limitations": "未运行全量测试。",
+                    },
+                    "metadata": {},
+                },
+            },
+        ),
+    )
+
+    assert state.timeline[0].body == (
+        "任务总结：\n\n已完成网页游戏。\n\n验证：定向测试通过。\n限制：未运行全量测试。"
+    )
+
+
+def test_failed_finish_task_does_not_display_unaccepted_summary() -> None:
+    state = reduce_event(
+        WorkbenchState(),
+        _event(EventKind.MODEL_STREAM_EVENT, text_delta("任务总结：").to_dict()),
+    )
+    state = reduce_event(
+        state,
+        _event(EventKind.MODEL_CALL_COMPLETED, {"finish_reason": "tool_calls"}),
+    )
+
+    state = reduce_event(
+        state,
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            {
+                "call_id": "finish-1",
+                "tool_name": "finish_task",
+                "success": False,
+                "error": {"type": "completion_rejected"},
+                "metadata": {},
+                "result": {
+                    "data": {
+                        "summary": "不应显示的完成声明。",
+                        "verification": "无。",
+                        "limitations": "无。",
+                    },
+                    "metadata": {},
+                },
+            },
+        ),
+    )
+
+    assert state.timeline[0].body == "任务总结："
+
+
 def test_adjacent_tools_group_by_model_round_and_control_tools_stay_hidden() -> None:
     state = reduce_event(
         WorkbenchState(),
@@ -142,11 +245,18 @@ def test_adjacent_tools_group_by_model_round_and_control_tools_stay_hidden() -> 
         state,
         _event(
             EventKind.TOOL_CALL_STARTED,
-            {"call_id": "call-3", "tool_name": "run_command", "summary": "运行命令"},
+            {
+                "call_id": "call-3",
+                "tool_name": "run_command",
+                "summary": "运行命令",
+                "invocation": "$ python -m pytest focused.py -q",
+            },
         ),
     )
     assert len(state.timeline) == 2
-    assert isinstance(state.timeline[-1], ToolActivityGroup)
+    command_group = state.timeline[-1]
+    assert isinstance(command_group, ToolActivityGroup)
+    assert "$ python -m pytest focused.py -q" in command_group.details
 
 
 def test_workbench_from_session_restores_messages_and_compact_tool_activity(tmp_path) -> None:
@@ -163,6 +273,11 @@ def test_workbench_from_session_restores_messages_and_compact_tool_activity(tmp_
                         name="read_file",
                         arguments={"path": "src/app.py"},
                     ),
+                    ToolCall(
+                        id="command-1",
+                        name="run_command",
+                        arguments={"command": "python -m pytest focused.py -q"},
+                    ),
                     ToolCall(id="plan-1", name="update_plan", arguments={"items": []}),
                 ],
             ),
@@ -176,6 +291,18 @@ def test_workbench_from_session_restores_messages_and_compact_tool_activity(tmp_
                         success=True,
                         data={"content": "hidden file contents"},
                         metadata={"duration_ms": 8},
+                    ).to_dict()
+                ),
+            ),
+            Message(
+                role=MessageRole.TOOL,
+                tool_call_id="command-1",
+                content=json.dumps(
+                    ToolResult(
+                        call_id="command-1",
+                        tool_name="run_command",
+                        success=True,
+                        data={"exit_code": 0, "stdout": "1 passed", "stderr": ""},
                     ).to_dict()
                 ),
             ),
@@ -200,12 +327,88 @@ def test_workbench_from_session_restores_messages_and_compact_tool_activity(tmp_
     assert len(state.timeline) == 3
     assert state.timeline[0].kind is TimelineKind.USER
     assert isinstance(state.timeline[1], ToolActivityGroup)
-    assert len(state.timeline[1].items) == 1
+    assert len(state.timeline[1].items) == 2
     assert state.timeline[1].items[0].summary == "读取 src/app.py"
     assert state.timeline[1].items[0].status == "succeeded"
     assert "hidden file contents" not in state.timeline[1].items[0].details
+    assert "$ python -m pytest focused.py -q" in state.timeline[1].details
     assert state.timeline[2].kind is TimelineKind.ASSISTANT
     assert state.timeline[2].body == "# 已完成"
+
+
+def test_workbench_from_session_restores_ask_user_prompt_after_assistant_colon(
+    tmp_path,
+) -> None:
+    session = SessionState.new(tmp_path)
+    session.messages.append(
+        Message(
+            role=MessageRole.ASSISTANT,
+            content="好的，再确认一下功能范围：",
+            tool_calls=[
+                ToolCall(
+                    id="ask-1",
+                    name="ask_user",
+                    arguments={
+                        "question": "你希望包含哪些功能？",
+                        "options": ["基础版", "完整版"],
+                    },
+                )
+            ],
+        )
+    )
+
+    state = workbench_from_session(session)
+
+    assert len(state.timeline) == 1
+    assert state.timeline[0].kind is TimelineKind.ASSISTANT
+    assert state.timeline[0].body == ("好的，再确认一下功能范围：\n\n你希望包含哪些功能？")
+
+
+def test_workbench_from_session_restores_successful_finish_task_summary(
+    tmp_path,
+) -> None:
+    session = SessionState.new(tmp_path)
+    session.messages.extend(
+        [
+            Message(
+                role=MessageRole.ASSISTANT,
+                content="任务总结：",
+                tool_calls=[
+                    ToolCall(
+                        id="finish-1",
+                        name="finish_task",
+                        arguments={
+                            "summary": "已完成网页游戏。",
+                            "verification": "定向测试通过。",
+                            "limitations": "未运行全量测试。",
+                        },
+                    )
+                ],
+            ),
+            Message(
+                role=MessageRole.TOOL,
+                tool_call_id="finish-1",
+                content=json.dumps(
+                    ToolResult(
+                        call_id="finish-1",
+                        tool_name="finish_task",
+                        success=True,
+                        data={
+                            "summary": "已完成网页游戏。",
+                            "verification": "定向测试通过。",
+                            "limitations": "未运行全量测试。",
+                        },
+                    ).to_dict()
+                ),
+            ),
+        ]
+    )
+
+    state = workbench_from_session(session)
+
+    assert state.timeline[0].body == (
+        "任务总结：\n\n已完成网页游戏。\n\n验证：定向测试通过。\n限制：未运行全量测试。"
+    )
 
 
 def test_plan_context_interaction_and_task_status_reduce_independently() -> None:

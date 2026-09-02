@@ -94,6 +94,38 @@ def format_tool_call_summary(
     return summaries.get(tool_name, f"调用 {tool_name}")
 
 
+def format_tool_call_invocation(
+    tool_name: str,
+    arguments: Mapping[str, JsonValue],
+) -> str:
+    """Return user-requested invocation details without changing the compact summary."""
+    if not isinstance(tool_name, str) or not tool_name:
+        raise ValueError("tool_name must be a non-empty string")
+    if not isinstance(arguments, Mapping):
+        raise TypeError("arguments must be a mapping")
+    if tool_name != "run_command":
+        return ""
+    command = arguments.get("command")
+    if not isinstance(command, str) or not command.strip():
+        return ""
+    return f"$ {command.strip()}"
+
+
+def format_interaction_prompt(
+    tool_name: str,
+    arguments: Mapping[str, JsonValue],
+) -> str:
+    """Return text that a control tool explicitly intends to show to the user."""
+    if not isinstance(tool_name, str) or not tool_name:
+        raise ValueError("tool_name must be a non-empty string")
+    if not isinstance(arguments, Mapping):
+        raise TypeError("arguments must be a mapping")
+    if tool_name != "ask_user":
+        return ""
+    question = arguments.get("question")
+    return question.strip() if isinstance(question, str) else ""
+
+
 def _safe_inline(value: object, *, fallback: str) -> str:
     if not isinstance(value, str) or not value.strip():
         return fallback
