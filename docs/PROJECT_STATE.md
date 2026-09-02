@@ -11,7 +11,7 @@
 
 ## 当前里程碑
 
-迭代一 Task 1 至 Task 8 和迭代二 Task 9 至 Task 15 已完成实现并纳入本地提交。Task 15 的全面离线门禁已通过。提交后针对真实 DeepSeek `Model error` 的 P0 诊断确认：SDK 会合法产生只包含空白字符的文本、reasoning 或工具参数增量，核心事件类型错误地用 `strip()` 将其判为空；同时模型可见的 `update_plan` 契约没有完整说明严格状态迁移。两项最小修复已通过单元回归、13 轮真实生产 Agent 闭环和正式 plain CLI E2E。此后 Textual TUI 居中单栏重构和长任务上下文增强已纳入本地提交；本轮空闲压缩、恢复按钮、命令详情与 `ask_user` 历史正文修复尚未提交。其余两个迁移后 Agent E2E 尚未复跑，干净环境安装复核、真实 Linux 终端 TUI、视频、最终 `README.txt` 和 ZIP 仍属于后续最终交付阶段。
+迭代一 Task 1 至 Task 8 和迭代二 Task 9 至 Task 15 已完成实现并纳入提交。Task 15 的全面离线门禁已通过。提交后针对真实 DeepSeek `Model error` 的 P0 诊断确认：SDK 会合法产生只包含空白字符的文本、reasoning 或工具参数增量，核心事件类型错误地用 `strip()` 将其判为空；同时模型可见的 `update_plan` 契约没有完整说明严格状态迁移。两项最小修复已通过单元回归、13 轮真实生产 Agent 闭环和正式 plain CLI E2E。此后 Textual TUI 居中单栏重构、长任务上下文增强、空闲压缩、恢复按钮、命令详情与 `ask_user` 历史正文修复均已纳入提交并同步至 `origin/main`。最终 `README.txt` 候选已生成并按总字符口径控制在 1000 以内；其余两个迁移后 Agent E2E 尚未复跑，干净环境安装复核、真实 Linux 终端 TUI、视频和 ZIP 仍属于后续最终交付阶段。
 
 ## 当前仓库状态
 
@@ -330,7 +330,7 @@ Task 15 已获批并运行默认全量 pytest、全量覆盖率和 12 个真实 
 - plain CLI 与 TUI 已通过统一 ApplicationRunner 使用权限门、broker、journal 和实时事件总线；`LiveEventBus` 是进程内尽力实时通道，不替代 journal。关键 assistant、plan 和 tool facts 通过独立 recorder 写 journal；`persistence_ambiguous` 已有立即停止和禁止自动重放的端到端测试。
 - 取消是协作式安全边界：Provider 若阻塞在底层网络迭代器仍取决于 SDK 返回控制；Shell 可以终止进程组但不能撤销取消前已发生的外部副作用；文件原子替换完成后才报告取消，因此文件可能已经完整改变。
 - Textual 8.2.8 的 `Pilot.resize_terminal()` 在当前含隐藏复杂侧栏的控件树上存在 idle 等待不稳定；最终无头测试改为稳定宽终端挂载后直接验证应用响应式边界和窄面板 action。真实 `on_resize` 仍调用同一边界，但人工 Linux 终端动态 resize 尚未运行，不能据此宣称已完成人工兼容性验证。
-- 迭代二 Task 9 至 Task 15 已完成实现与离线门禁；P0 修复已取得真实 Agent 与 CLI 代表证据，但尚未提交。人工 TUI、干净安装和最终交付仍需要用户另行授权；
+- 迭代二 Task 9 至 Task 15 已完成实现与离线门禁；P0 修复和后续 TUI/上下文增强已取得相应证据并纳入提交。人工 TUI、干净安装、视频和 ZIP 仍需要用户另行安排；
 - 视频演示存在模型输出波动，需要提前固定简短场景并演练。
 
 ## 未决事项
@@ -341,7 +341,7 @@ Task 15 已获批并运行默认全量 pytest、全量覆盖率和 12 个真实 
 
 ## 下一项具体任务
 
-完成 P0 修复的静态检查、敏感信息与工作区审计后，提交修复需要用户单独审批。随后进入最终交付准备：按需复跑失败恢复和连续双任务真实 E2E，执行人工 Linux TUI/动态 resize、干净安装复核，并制作视频、`README.txt` 和 ZIP；commit 与 push 仍分别审批。
+复核当前 `README.txt` 候选；按需复跑失败恢复和连续双任务真实 E2E，执行人工 Linux TUI/动态 resize 与干净安装复核，并制作视频和 ZIP。任何后续 commit 与 push 仍分别审批。
 
 ## 更新规则
 

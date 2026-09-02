@@ -702,9 +702,11 @@ pytest --cov=src/coding_agent --cov-report=term-missing
 
 README 只列出已实现功能和已验证命令。记录 Linux-first、安全护栏限制、默认 DeepSeek 配置和演示步骤。
 
-- [ ] **Step 4: 编写 1000 汉字以内的 `README.txt`**
+- [x] **Step 4: 编写 1000 汉字以内的 `README.txt`**
 
 内容必须包含公开仓库地址、如何运行、特色功能和必要限制。该文件用于最终 ZIP，不代替仓库 `README.md`。
+
+2026 年 9 月 2 日已在仓库根目录生成待用户复核的候选文件；按包含空白和换行的总字符口径为 991 个字符。最终 ZIP 仍须只包含该文件与 MP4。
 
 - [ ] **Step 5: 录制并检查视频**
 
